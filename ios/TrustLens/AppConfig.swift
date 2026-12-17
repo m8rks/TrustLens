@@ -4,7 +4,7 @@ enum AppConfig {
     /// Where the pipeline's JSON lives (the folder holding index.json and orgs/).
     /// Default: the `data` folder of the GitHub repo that runs the pipeline.
     /// Change it here, or at runtime in Settings.
-    static let defaultDataBaseURL = "https://raw.githubusercontent.com/YOUR-GITHUB-USER/trustlens/main/data/"
+    static let defaultDataBaseURL = "https://raw.githubusercontent.com/m8rks/TrustLens/main/data/"
 
     static var dataBaseURL: URL {
         let stored = UserDefaults.standard.string(forKey: "dataBaseURL") ?? ""

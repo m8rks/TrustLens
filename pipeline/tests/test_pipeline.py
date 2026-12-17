@@ -196,7 +196,7 @@ class Build(unittest.TestCase):
         orig = (p.discover, p.fetch)
         orig_sites = p.build_sites
         p.build_sites = lambda orgs, log=None: [{"code": "RRK02", "name": "QE", "trust": "RRK", "postcode": "B15 2GW", "lat": 52.45, "lon": -1.94}]
-        p.discover = lambda kind, months: files[kind]
+        p.discover = lambda kind, months, log=None: files[kind]
         p.fetch = lambda url: blobs[url]
         try:
             with tempfile.TemporaryDirectory() as d:

@@ -363,6 +363,132 @@ def ae_england(rows: dict[str, dict]) -> dict:
             "emergencyAdmissions": sum(r["emergencyAdmissions"] for r in rows.values())}
 
 
+
+# --------------------------------------------------------------------------- #
+# Benchmarks: every NHS trust's latest value for each headline metric
+# --------------------------------------------------------------------------- #
+
+TRUST_CODE = re.compile(r"^[RT][A-Z0-9]{2}$")   # NHS trusts have 3-character codes starting R or T
+
+
+def _share(num, den):
+    return round(num / den, 4) if den else None
+
+
+# key: (collection, value function, include function, higher is better)
+BENCHMARKS = {
+    "ae_pct4h": ("ae", lambda m: m.get("pct4h"), lambda m: m.get("type1Attendances", 0) > 0, True),
+    "ae_type1_pct4h": ("ae", lambda m: m.get("type1Pct4h"), lambda m: m.get("type1Attendances", 0) >= 500, True),
+    "ae_dta12h_rate": ("ae", lambda m: _share(m.get("dta12h", 0), m.get("emergencyAdmissions", 0)),
+                       lambda m: m.get("type1Attendances", 0) >= 500 and m.get("emergencyAdmissions", 0) >= 200, False),
+    "rtt_pct18": ("rtt", lambda m: m.get("pct18"), lambda m: m.get("waiting", 0) >= 1000, True),
+    "rtt_over52_share": ("rtt", lambda m: _share(m.get("over52", 0), m.get("waiting", 0)),
+                         lambda m: m.get("waiting", 0) >= 1000, False),
+    "cancer_fds": ("cancer", lambda m: (m.get("fds") or {}).get("pct"), lambda m: (m.get("fds") or {}).get("total", 0) >= 20, True),
+    "cancer_d62": ("cancer", lambda m: (m.get("d62") or {}).get("pct"), lambda m: (m.get("d62") or {}).get("total", 0) >= 20, True),
+    "cancer_d31": ("cancer", lambda m: (m.get("d31") or {}).get("pct"), lambda m: (m.get("d31") or {}).get("total", 0) >= 20, True),
+}
+
+
+def build_benchmarks(orgs: dict[str, dict]) -> dict:
+    out = {}
+    for key, (coll, value, include, higher_better) in BENCHMARKS.items():
+        months = [o[coll][-1]["month"] for o in orgs.values() if o.get(coll)]
+        if not months:
+            continue
+        latest = max(months)
+        rows = []
+        for code, o in orgs.items():
+            if not TRUST_CODE.match(code) or not o.get(coll):
+                continue
+            m = o[coll][-1]
+            if m["month"] != latest or not include(m):
+                continue
+            v = value(m)
+            if v is not None:
+                rows.append({"code": code, "name": o["name"], "value": v})
+        rows.sort(key=lambda r: r["value"], reverse=higher_better)   # best first
+        eng = next((m for m in (orgs.get("ENGLAND") or {}).get(coll, []) if m["month"] == latest), None)
+        out[key] = {"month": latest, "higherIsBetter": higher_better,
+                    "england": value(eng) if eng else None, "values": rows}
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Hospital sites with map positions, for "hospitals near me"
+# --------------------------------------------------------------------------- #
+
+ORD = "https://directory.spineservices.nhs.uk/ORD/2-0-0/organisations"
+HOSPITAL_NAME = re.compile(r"HOSPITAL|INFIRMARY|URGENT TREATMENT CENTRE|\bUTC\b", re.I)
+NOT_A_HOSPITAL = re.compile(
+    r"FORMER|VACCINATION|\bOPD\b|OUTPATIENT|ANTI ?COAG|LIBRE|\bWARD\b|DEPARTMENT|CLINIC|PHARMACY|ESTATE|"
+    r"RESIDENCE|ACCOMMODATION|STAFF|LABORATOR|PATHOLOGY|\bSPIRE\b|NUFFIELD|\bBMI\b|CIRCLE|HUB|SERVICE|UNIT\b|"
+    r"\bMOBILE\b|\bVAN\b|DIALYSIS|MORTUARY|CAR PARK|HOSPITAL AT HOME|VIRTUAL", re.I)
+
+
+def post_json(url: str, payload: dict) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST",
+                                 headers={"User-Agent": USER_AGENT, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return json.loads(resp.read())
+
+
+def trust_sites(trust: str) -> list[dict]:
+    """Sites operated by a trust (ODS relationship RE6)."""
+    data = json.loads(fetch(f"{ORD}?RelTypeId=RE6&TargetOrgId={trust}&RelStatus=active&Limit=1000"))
+    return data.get("Organisations", [])
+
+
+def geocode(postcodes: list[str]) -> dict[str, tuple[float, float]]:
+    """postcodes.io bulk lookup, 100 at a time."""
+    found: dict[str, tuple[float, float]] = {}
+    unique = sorted(set(p for p in postcodes if p))
+    for i in range(0, len(unique), 100):
+        result = post_json("https://api.postcodes.io/postcodes", {"postcodes": unique[i:i + 100]})
+        for item in result.get("result", []):
+            r = item.get("result")
+            if r and r.get("latitude") is not None:
+                found[item["query"]] = (round(r["latitude"], 5), round(r["longitude"], 5))
+    return found
+
+
+def select_sites(trust: str, rows: list[dict], hq_postcode: str | None, trust_name: str) -> list[dict]:
+    """Hospital-like active sites of one trust, one per postcode (shortest name wins).
+    A trust with none falls back to its headquarters."""
+    best: dict[str, dict] = {}
+    for r in rows:
+        name = r.get("Name", "")
+        if r.get("Status") != "Active" or not HOSPITAL_NAME.search(name) or NOT_A_HOSPITAL.search(name):
+            continue
+        pc = r.get("PostCode")
+        if pc and (pc not in best or len(name) < len(best[pc]["name"])):
+            best[pc] = {"code": r["OrgId"], "name": name, "trust": trust, "postcode": pc}
+    if not best and hq_postcode:
+        return [{"code": trust, "name": trust_name, "trust": trust, "postcode": hq_postcode}]
+    return list(best.values())
+
+
+def build_sites(orgs: dict[str, dict], log=print) -> list[dict]:
+    wanted = sorted(c for c, o in orgs.items() if TRUST_CODE.match(c) and (o.get("ae") or o.get("rtt") or o.get("cancer")))
+    sites: list[dict] = []
+    for code in wanted:
+        try:
+            rows = trust_sites(code)
+            detail = json.loads(fetch(f"{ORD}/{code}"))["Organisation"]
+            hq = ((detail.get("GeoLoc") or {}).get("Location") or {}).get("PostCode")
+        except Exception as exc:  # noqa: BLE001 - one bad trust shouldn't stop the rest
+            log(f"Sites: {code} skipped ({exc})")
+            continue
+        sites.extend(select_sites(code, rows, hq, orgs[code]["name"]))
+    where = geocode([s["postcode"] for s in sites])
+    out = []
+    for s in sites:
+        if s["postcode"] in where:
+            s["lat"], s["lon"] = where[s["postcode"]]
+            out.append(s)
+    log(f"Sites: {len(out)} hospital sites for {len(wanted)} trusts")
+    return sorted(out, key=lambda s: s["code"])
+
 # --------------------------------------------------------------------------- #
 # Assembly
 # --------------------------------------------------------------------------- #
@@ -424,6 +550,14 @@ def build(months: int, out_dir: Path, log=print) -> None:
                       "has": [k for k in ("ae", "cancer", "rtt") if o[k]]})
     index.sort(key=lambda x: x["name"])
 
+    # Hospital locations change rarely; a failure here keeps the previous file.
+    try:
+        site_list = build_sites(orgs, log)
+        if site_list:
+            (out_dir / "sites.json").write_text(json.dumps(site_list, separators=(",", ":")))
+    except Exception as exc:  # noqa: BLE001
+        log(f"Sites: skipped ({exc})")
+
     # Keep the old timestamp when nothing changed, so scheduled runs don't commit noise.
     digest = hashlib.sha256("".join(blobs[c] for c in sorted(blobs)).encode()).hexdigest()[:16]
     generated = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -438,6 +572,7 @@ def build(months: int, out_dir: Path, log=print) -> None:
             pass
     for code, blob in blobs.items():
         (org_dir / f"{code}.json").write_text(blob)
+    (out_dir / "benchmarks.json").write_text(json.dumps(build_benchmarks(orgs), separators=(",", ":")))
     index_path.write_text(json.dumps(
         {"generated": generated, "dataHash": digest, "sources": sources,
          "licence": "Contains public sector information licensed under the Open Government Licence v3.0.",

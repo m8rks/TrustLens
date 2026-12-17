@@ -144,6 +144,43 @@ class Parsers(unittest.TestCase):
         self.assertEqual(rows["ENGLAND"]["waiting"], 53)
 
 
+class Benchmarks(unittest.TestCase):
+    def test_sorted_best_first_and_filtered(self):
+        orgs = {
+            "RAA": {"name": "A", "ae": [{"month": "2026-11", "pct4h": 0.70, "type1Attendances": 900, "dta12h": 10, "emergencyAdmissions": 1000}]},
+            "RBB": {"name": "B", "ae": [{"month": "2026-11", "pct4h": 0.80, "type1Attendances": 900, "dta12h": 50, "emergencyAdmissions": 1000}]},
+            "RCC": {"name": "Old month", "ae": [{"month": "2026-10", "pct4h": 0.99, "type1Attendances": 900, "dta12h": 0, "emergencyAdmissions": 1000}]},
+            "NNF09": {"name": "Walk-in", "ae": [{"month": "2026-11", "pct4h": 1.0, "type1Attendances": 0, "dta12h": 0, "emergencyAdmissions": 0}]},
+            "ENGLAND": {"name": "England", "ae": [{"month": "2026-11", "pct4h": 0.75, "type1Attendances": 1, "dta12h": 60, "emergencyAdmissions": 2000}]},
+        }
+        b = p.build_benchmarks(orgs)
+        self.assertEqual([r["code"] for r in b["ae_pct4h"]["values"]], ["RBB", "RAA"])
+        self.assertEqual(b["ae_pct4h"]["england"], 0.75)
+        self.assertEqual([r["code"] for r in b["ae_dta12h_rate"]["values"]], ["RAA", "RBB"])  # lower is better
+        self.assertNotIn("rtt_pct18", b)
+
+
+class Sites(unittest.TestCase):
+    def test_select_sites(self):
+        rows = [  # real names from ODS (Dec 2026)
+            {"OrgId": "A0T6V", "Name": "FAIRFIELD GEN HOSPITAL", "Status": "Active", "PostCode": "BL9 7TD"},
+            {"OrgId": "A4C2G", "Name": "ROCHDALE INFIRMARY OPD", "Status": "Active", "PostCode": "OL12 0NB"},
+            {"OrgId": "D1N9M", "Name": "ROCHDALE INFIRMARY ELECTIVE SURGICAL HUB", "Status": "Active", "PostCode": "OL12 0NB"},
+            {"OrgId": "RM301", "Name": "ROCHDALE INFIRMARY", "Status": "Active", "PostCode": "OL12 0NB"},
+            {"OrgId": "A2A6Y", "Name": "INDUSTRIAL ZONE FORMER YARDLEY GREEN HOSPITAL", "Status": "Active", "PostCode": "B9 5PX"},
+            {"OrgId": "J1C6V", "Name": "QUEEN ELIZABETH HOSPITAL - COVID LOCAL VACCINATION SERVICE", "Status": "Active", "PostCode": "B15 2TH"},
+            {"OrgId": "E4K6T", "Name": "SPIRE PARKWAY HOSPITAL", "Status": "Active", "PostCode": "B91 2PP"},
+            {"OrgId": "RM399", "Name": "OLD HOSPITAL", "Status": "Inactive", "PostCode": "X1 1XX"},
+        ]
+        got = p.select_sites("RM3", rows, "M6 8HD", "NORTHERN CARE ALLIANCE")
+        self.assertEqual(sorted(s["code"] for s in got), ["A0T6V", "RM301"])
+        self.assertTrue(all(s["trust"] == "RM3" for s in got))
+
+    def test_falls_back_to_headquarters(self):
+        got = p.select_sites("RBB", [], "B1 1AA", "A TRUST")
+        self.assertEqual(got, [{"code": "RBB", "name": "A TRUST", "trust": "RBB", "postcode": "B1 1AA"}])
+
+
 class Build(unittest.TestCase):
     def test_build_end_to_end(self):
         import json, tempfile
@@ -157,6 +194,8 @@ class Build(unittest.TestCase):
         }
         blobs = {"u-ae": AE_CSV.encode(), "u-ca": CANCER_CSV.encode(), "u-rtt": zbuf.getvalue()}
         orig = (p.discover, p.fetch)
+        orig_sites = p.build_sites
+        p.build_sites = lambda orgs, log=None: [{"code": "RRK02", "name": "QE", "trust": "RRK", "postcode": "B15 2GW", "lat": 52.45, "lon": -1.94}]
         p.discover = lambda kind, months: files[kind]
         p.fetch = lambda url: blobs[url]
         try:
@@ -170,11 +209,18 @@ class Build(unittest.TestCase):
                 eng = json.loads((out / "orgs" / "ENGLAND.json").read_text())
                 self.assertEqual(eng["name"], "England")
                 self.assertEqual({"ae", "cancer", "rtt"}, {k for k in ("ae", "cancer", "rtt") if eng[k]})
+                self.assertEqual(json.loads((out / "sites.json").read_text())[0]["trust"], "RRK")
+                bench = json.loads((out / "benchmarks.json").read_text())
+                self.assertEqual([r["code"] for r in bench["ae_pct4h"]["values"]], ["RRK"])   # AAH: not a trust code
+                self.assertEqual(bench["rtt_pct18"]["values"], [])                            # RRK list < 1000
+                self.assertAlmostEqual(bench["cancer_d62"]["values"][0]["value"], 0.7471)
+                self.assertFalse(bench["rtt_over52_share"]["higherIsBetter"])
                 idx1 = (out / "index.json").read_text()
                 p.build(13, out, log=lambda *_: None)   # unchanged data -> index untouched
                 self.assertEqual(idx1, (out / "index.json").read_text())
         finally:
             p.discover, p.fetch = orig
+            p.build_sites = orig_sites
 
 
 if __name__ == "__main__":

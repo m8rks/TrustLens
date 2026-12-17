@@ -146,6 +146,45 @@ struct RTTMonth: Codable, Identifiable {
     var id: String { month }
 }
 
+/// sites.json: hospital sites with map positions, made by the pipeline.
+struct HospitalSite: Codable, Identifiable, Hashable {
+    let code: String
+    let name: String
+    let trust: String
+    let postcode: String?
+    let lat: Double
+    let lon: Double
+    var id: String { code }
+}
+
+/// A site with its distance from the user, for "hospitals near you".
+struct NearbySite: Identifiable, Hashable {
+    let site: HospitalSite
+    let trustName: String
+    let miles: Double
+    var id: String { site.code }
+}
+
+/// benchmarks.json: every NHS trust's latest value for a metric, best first.
+struct Benchmark: Codable {
+    let month: String
+    let higherIsBetter: Bool
+    let england: Double?
+    let values: [Entry]
+
+    struct Entry: Codable, Identifiable {
+        let code: String
+        let name: String
+        let value: Double
+        var id: String { code }
+    }
+
+    /// 1-based rank of a trust (1 = best), or nil if it isn't in the list.
+    func rank(of code: String) -> Int? {
+        values.firstIndex { $0.code == code }.map { $0 + 1 }
+    }
+}
+
 enum MonthFormat {
     private static let parser: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM"; f.locale = Locale(identifier: "en_GB"); return f

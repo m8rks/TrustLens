@@ -9,7 +9,6 @@ final class OrgDetailModel {
     var england: OrgPerformance?
     var location: CLLocationCoordinate2D?
     var postcode: Postcode?
-    var detailError: String?
     var performanceError: String?
     var loaded = false
 
@@ -32,48 +31,81 @@ final class OrgDetailModel {
                 location = .init(latitude: lat, longitude: lon)
             }
         }
-        if detail == nil { detailError = "Couldn\u{2019}t load details from the NHS Organisation Data Service." }
         loaded = true
     }
 }
 
 struct OrgDetailView: View {
     @Environment(Favourites.self) private var favourites
+    @Environment(DataStore.self) private var store
+    @AppStorage(TermMode.storageKey) private var mode: TermMode = .simple
     @State private var model: OrgDetailModel
 
     init(summary: OrgSummary) { _model = State(initialValue: OrgDetailModel(summary: summary)) }
 
+    private var name: String { (model.detail?.organisation.name ?? model.summary.name).orgDisplayName }
+
     var body: some View {
-        List {
-            header
-            if !model.loaded {
-                Section { HStack { Spacer(); ProgressView(); Spacer() } }
-            } else if let perf = model.performance {
-                if !perf.ae.isEmpty { AESection(data: perf.ae, england: model.england?.ae ?? []) }
-                if !perf.rtt.isEmpty { RTTSection(data: perf.rtt, england: model.england?.rtt ?? []) }
-                if !perf.cancer.isEmpty { CancerSection(data: perf.cancer, england: model.england?.cancer ?? []) }
-            } else {
-                Section("Performance") {
-                    Text(model.performanceError.map { "Performance data isn\u{2019}t available: \($0)" }
-                         ?? "NHS England doesn\u{2019}t publish A&E, waiting list or cancer figures for this organisation.")
-                        .foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                hero
+                ModePicker()
+
+                if !model.loaded {
+                    HStack { Spacer(); ProgressView("Loading the latest figures\u{2026}"); Spacer() }.padding(.top, 30)
+                } else if let perf = model.performance {
+                    let code = model.summary.orgId
+                    if !perf.ae.isEmpty {
+                        AESection(code: code, data: perf.ae, england: model.england?.ae ?? [], benchmarks: store.benchmarks)
+                    }
+                    if !perf.rtt.isEmpty {
+                        RTTSection(code: code, data: perf.rtt, england: model.england?.rtt ?? [], benchmarks: store.benchmarks)
+                    }
+                    if !perf.cancer.isEmpty {
+                        CancerSection(code: code, data: perf.cancer, england: model.england?.cancer ?? [], benchmarks: store.benchmarks)
+                    }
+                } else {
+                    Card {
+                        Label(model.performanceError.map { "Performance figures couldn\u{2019}t be loaded: \($0)" }
+                              ?? (mode == .simple
+                                  ? "NHS England doesn\u{2019}t publish A&E, waiting list or cancer figures for this organisation. GP practices and some specialist or mental health trusts aren\u{2019}t covered."
+                                  : "Not present in the A&E, RTT or Cancer Waiting Times provider returns."),
+                              systemImage: "info.circle")
+                            .foregroundStyle(.secondary)
+                    }
                 }
-            }
-            if let pc = model.postcode {
-                Section("Local area") {
+
+                if let pc = model.postcode {
+                    SectionHeading(title: mode == .simple ? "The local area" : "Population health",
+                                   subtitle: pc.upperTierName, systemImage: "map.fill")
                     NavigationLink {
                         AreaView(postcode: pc)
                     } label: {
-                        LabeledContent("Health of \(pc.upperTierName ?? "the area")", value: pc.postcode)
+                        Card(padding: 14) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(mode == .simple ? "How healthy is \(pc.upperTierName ?? "the area")?" : "Public health profile: \(pc.upperTierName ?? "local authority")")
+                                        .font(.headline).foregroundStyle(.primary)
+                                    Text(mode == .simple ? "Life expectancy, smoking, obesity and more, compared with England"
+                                         : "OHID Fingertips indicators vs England")
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                            }
+                        }
                     }
+                    .buttonStyle(.plain)
                 }
+
+                Text("Sources: NHS England statistics and the NHS Organisation Data Service. Contains public sector information licensed under the Open Government Licence v3.0.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.top, 8)
             }
-            Section {
-                Text("Source: NHS England Statistical Work Areas and the NHS Organisation Data Service. Contains public sector information licensed under the Open Government Licence v3.0.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+            .padding()
         }
-        .navigationTitle(model.summary.name.orgDisplayName)
+        .background(Theme.page.ignoresSafeArea())
+        .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button {
@@ -87,33 +119,52 @@ struct OrgDetailView: View {
         .refreshable { await model.load() }
     }
 
-    @ViewBuilder private var header: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(model.summary.name.orgDisplayName).font(.title3.bold())
-                Text(model.summary.orgId + (model.summary.primaryRoleDescription.map { " · \($0.capitalized)" } ?? ""))
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
+    // MARK: Hero card
+
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 0) {
             if let loc = model.location {
-                Map(initialPosition: .region(.init(center: loc, latitudinalMeters: 3000, longitudinalMeters: 3000))) {
-                    Marker(model.summary.name.orgDisplayName, coordinate: loc)
+                Map(initialPosition: .region(.init(center: loc, latitudinalMeters: 4000, longitudinalMeters: 4000)),
+                    interactionModes: []) {
+                    Marker(name, systemImage: "cross.fill", coordinate: loc).tint(Theme.blue)
                 }
-                .frame(height: 160)
-                .listRowInsets(EdgeInsets())
+                .frame(height: 140)
             }
-            if let d = model.detail {
-                if !d.addressLines.isEmpty {
-                    Text(d.addressLines.joined(separator: ", ")).font(.subheadline)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(name).font(.title2.bold())
+                Text(model.summary.orgId + (model.summary.primaryRoleDescription.map { " · \($0.capitalized)" } ?? ""))
+                    .font(.subheadline).opacity(0.85)
+                if let d = model.detail, !d.addressLines.isEmpty {
+                    Text(d.addressLines.joined(separator: ", ")).font(.footnote).opacity(0.85)
                 }
-                if let phone = d.phone, let url = URL(string: "tel:\(phone.filter { !$0.isWhitespace })") {
-                    Link(destination: url) { Label(phone, systemImage: "phone") }
+                HStack(spacing: 10) {
+                    if let phone = model.detail?.phone, let url = URL(string: "tel:\(phone.filter { !$0.isWhitespace })") {
+                        heroButton("Call", "phone.fill", url)
+                    }
+                    if let web = model.detail?.website {
+                        heroButton("Website", "safari.fill", web)
+                    }
+                    if let loc = model.location,
+                       let url = URL(string: "http://maps.apple.com/?ll=\(loc.latitude),\(loc.longitude)&q=\(name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")") {
+                        heroButton("Directions", "arrow.triangle.turn.up.right.circle.fill", url)
+                    }
                 }
-                if let web = d.website {
-                    Link(destination: web) { Label(web.host() ?? "Website", systemImage: "safari") }
-                }
-            } else if let err = model.detailError {
-                Text(err).font(.footnote).foregroundStyle(.secondary)
             }
+            .foregroundStyle(.white)
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.heroGradient)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: Theme.deepBlue.opacity(0.15), radius: 14, y: 6)
+    }
+
+    private func heroButton(_ title: String, _ image: String, _ url: URL) -> some View {
+        Link(destination: url) {
+            Label(title, systemImage: image)
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.white.opacity(0.18), in: Capsule())
         }
     }
 }

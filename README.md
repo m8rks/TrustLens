@@ -2,7 +2,9 @@
 
 An iPhone app that shows how an NHS organisation is performing, and the health of the area around it.
 
-- **Search** any NHS trust or GP practice by name (NHS Organisation Data Service).
+- **Find** a hospital or NHS trust by name, by postcode, or with your location (nearest hospitals with distances). GP practices can be searched by name.
+- **Simple or Expert wording**: plain English with explanations, or NHS and social care terminology with technical definitions. Switch on any data screen or in Settings.
+- **Rankings**: for each headline measure, the trust's position among all NHS trusts ("12th of 121"), a bar chart of every trust with this one highlighted, and whether higher or lower is better.
 - **Trust page**: address, map, phone and website, then the latest month and a 13-month trend, compared with England and the March 2027 national targets, for:
   - **A&E**: % seen within 4 hours (all types and major A&E), attendances, 12-hour waits from decision to admit, emergency admissions
   - **Waiting list (RTT)**: % waiting under 18 weeks, list size, 52+ and 65+ week waits
@@ -15,6 +17,8 @@ An iPhone app that shows how an NHS organisation is performing, and the health o
 ```
 NHS England statistics pages ──► pipeline/nhs_pipeline.py ──► data/index.json
  (CSV and zip files, monthly)      (GitHub Actions, daily)      data/orgs/<ODS code>.json
+ODS trust sites + postcodes.io ──►                         ──► data/benchmarks.json (every trust, per measure)
+                                                                data/sites.json (hospital sites with positions)
                                                                         │
 ODS API, postcodes.io, Fingertips ─────────── called directly ──► iOS app (SwiftUI + Swift Charts)
 ```
@@ -33,6 +37,8 @@ NHS England publishes its statistics as files, not an API, and the waiting list 
 All of this data is published under the Open Government Licence v3.0, which allows reuse in an app with attribution (the app shows it).
 
 ## Setting it up
+
+**New to GitHub or Xcode? Follow [SETUP.md](SETUP.md) instead, which goes click by click.**
 
 You need a Mac with Xcode 16 or later, and a GitHub account.
 
@@ -66,6 +72,9 @@ Without XcodeGen: create a new iOS App project in Xcode called TrustLens (SwiftU
 - **RTT**: incomplete pathways (patients still waiting), all specialties, summed across commissioners. % under 18 weeks uses patients with a known clock start, as NHS England does. 52+ week waits include the over-104-week group.
 - **Cancer**: provider-based figures, all cancers: FDS all routes, 62-day all routes, 31-day all stages. Recent months are provisional.
 - **England comparison**: A&E and RTT England figures are totals of all providers in the file. Cancer uses NHS England's own England row.
+- **Rankings** include NHS trusts only (3-character codes starting R or T) in the latest month, with small volumes left out so they don't distort the picture: A&E rankings need a type 1 department, RTT at least 1,000 people waiting, and cancer at least 20 patients for that standard. Rank 1 is best: highest for percentages met, lowest for long waits.
+- **Long waits are shown as rates** for ranking (12-hour waits per 100 emergency admissions; 52-week waits as a share of the list), so big and small trusts compare fairly.
+- **Hospital sites** come from ODS sites operated by each trust, filtered to names containing "hospital", "infirmary" or "urgent treatment centre". The filter isn't perfect, so the odd clinic may appear or a site may be missing. A trust with no matching site falls back to its headquarters address.
 - **Local area arrows**: higher or lower than England by more than 3%, coloured by whether higher is better for that indicator. This is a simple comparison, not a significance test.
 - **Targets** (in `AppConfig.swift`) are from NHS England's [Medium Term Planning Framework 2026/27 to 2028/29](https://www.england.nhs.uk/long-read/medium-term-planning-framework-delivering-change-together-2026-27-to-2028-29/): A&E 82%, RTT 70% nationally (at least 65% for every trust), cancer FDS 80%, 62-day 80%, 31-day 94%, all by March 2027.
 

@@ -11,6 +11,14 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
+                ModePicker()
+            } header: {
+                Text("Wording")
+            } footer: {
+                Text("Simple uses everyday language and explains each measure. Expert uses NHS and social care terms and technical definitions. You can also switch on any organisation page.")
+            }
+
+            Section {
                 if let index {
                     LabeledContent("Organisations", value: index.orgs.count.formatted())
                     ForEach(Self.collections, id: \.key) { item in
@@ -35,7 +43,7 @@ struct SettingsView: View {
             } header: {
                 Text("Data source")
             } footer: {
-                Text("The folder that holds index.json, made by the data pipeline. Leave blank to use the built-in address.")
+                Text("The folder that holds index.json, made by the data pipeline. Leave blank to use the built-in address. Restart the app after changing it.")
             }
 
             Section("About") {
@@ -44,7 +52,7 @@ struct SettingsView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .navigationTitle("About")
+        .navigationTitle("Settings")
         .task { await check() }
     }
 

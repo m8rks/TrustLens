@@ -87,6 +87,15 @@ enum PerformanceClient {
         try await HTTP.shared.get(DataIndex.self, from: AppConfig.dataBaseURL.appending(path: "index.json"))
     }
 
+    static func sites() async throws -> [HospitalSite] {
+        try await HTTP.shared.get([HospitalSite].self, from: AppConfig.dataBaseURL.appending(path: "sites.json"))
+    }
+
+    /// Every trust's latest figure for each headline metric, keyed by Metric raw value.
+    static func benchmarks() async throws -> [String: Benchmark] {
+        try await HTTP.shared.get([String: Benchmark].self, from: AppConfig.dataBaseURL.appending(path: "benchmarks.json"))
+    }
+
     /// Returns nil when the organisation is not in any NHS England collection
     /// (e.g. a GP practice or a mental-health-only trust).
     static func organisation(_ code: String) async throws -> OrgPerformance? {
@@ -110,6 +119,43 @@ enum PostcodesClient {
         } catch APIError.notFound {
             throw APIError.notFound("Postcode \(postcode)")
         }
+    }
+}
+
+extension PostcodesClient {
+    struct Point: Codable { let latitude: Double?; let longitude: Double? }
+    private struct OutcodeResponse: Codable { let result: Point }
+    private struct NearestResponse: Codable { let result: [Postcode]? }
+
+    /// Full ("LS9 7TF") or partial ("LS9") postcode to a map position.
+    static func position(of text: String) async throws -> (lat: Double, lon: Double) {
+        let clean = text.replacingOccurrences(of: " ", with: "").uppercased()
+        if clean.count <= 4 {
+            let url = URL(string: "https://api.postcodes.io/outcodes/")!.appending(path: clean)
+            let p = try await HTTP.shared.get(OutcodeResponse.self, from: url).result
+            guard let lat = p.latitude, let lon = p.longitude else { throw APIError.notFound("Postcode area \(text)") }
+            return (lat, lon)
+        }
+        let p = try await lookup(text)
+        guard let lat = p.latitude, let lon = p.longitude else { throw APIError.notFound("Postcode \(text)") }
+        return (lat, lon)
+    }
+
+    /// The postcode nearest a map position (for GPS).
+    static func nearest(lat: Double, lon: Double) async throws -> Postcode {
+        var c = URLComponents(string: "https://api.postcodes.io/postcodes")!
+        c.queryItems = [.init(name: "lat", value: String(lat)), .init(name: "lon", value: String(lon)),
+                        .init(name: "limit", value: "1"), .init(name: "radius", value: "2000")]
+        guard let first = try await HTTP.shared.get(NearestResponse.self, from: c.url!).result?.first else {
+            throw APIError.notFound("A postcode near you")
+        }
+        return first
+    }
+
+    /// Looks like a UK postcode or postcode district ("LS9", "LS9 7TF")?
+    static func looksLikePostcode(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespaces).uppercased()
+        return t.range(of: #"^[A-Z]{1,2}\d[A-Z\d]?( ?\d[A-Z]{2})?$"#, options: .regularExpression) != nil
     }
 }
 
@@ -148,8 +194,10 @@ enum FingertipsClient {
                                  resolvingAgainstBaseURL: false)!
         meta.queryItems = [.init(name: "indicator_ids", value: ids)]
 
-        async let rowsTask = HTTP.shared.get([FingertipsRow].self, from: data.url!)
-        async let metaTask = HTTP.shared.get([String: FingertipsMeta].self, from: meta.url!)
+        let dataURL = data.url!
+        let metaURL = meta.url!
+        async let rowsTask = HTTP.shared.get([FingertipsRow].self, from: dataURL)
+        async let metaTask = HTTP.shared.get([String: FingertipsMeta].self, from: metaURL)
         let (rows, metadata) = try await (rowsTask, metaTask)
         return build(rows: rows, metadata: metadata)
     }

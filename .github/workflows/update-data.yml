@@ -1,10 +1,8 @@
 name: Update NHS data
 
-# NHS England publishes A&E, RTT and cancer statistics on the second Thursday
-# of each month. Running daily picks up new files and revisions within a day.
+# NHS England's website blocks GitHub's servers, so the data is refreshed
+# from the Mac instead (scripts/refresh-data.sh). This job only runs by hand.
 on:
-  schedule:
-    - cron: "30 10 * * *"
   workflow_dispatch:
 
 permissions:

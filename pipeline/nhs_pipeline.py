@@ -188,12 +188,18 @@ def rtt_files(links) -> list[DataFile]:
 DISCOVER = {"ae": ae_files, "cancer": cancer_files, "rtt": rtt_files}
 
 
-def discover(kind: str, months: int) -> list[DataFile]:
+def discover(kind: str, months: int, log=print) -> list[DataFile]:
     hub = fetch(HUBS[kind]).decode("utf-8", "replace")
+    pages = year_pages(kind, hub)
+    log(f"{kind}: hub page {len(hub):,} characters, {len(links_on(hub))} links, {len(pages)} year pages")
+    if not pages:
+        log(f"{kind}: no year pages found. Start of the hub page was: {' '.join(hub[:400].split())}")
     files: dict[str, DataFile] = {}
-    for page in year_pages(kind, hub):
+    for page in pages:
         html = fetch(page).decode("utf-8", "replace")
-        for f in DISCOVER[kind](links_on(html)):
+        found = DISCOVER[kind](links_on(html))
+        log(f"{kind}: {page} -> {len(found)} data files")
+        for f in found:
             files.setdefault(f.month, f)
     return [files[m] for m in sorted(files, reverse=True)[:months]]
 
@@ -504,7 +510,7 @@ def build(months: int, out_dir: Path, log=print) -> None:
         return o
 
     # A&E
-    ae = discover("ae", months)
+    ae = discover("ae", months, log)
     log(f"A&E: {len(ae)} months")
     for f in ae:
         month, rows = parse_ae(fetch(f.url).decode("utf-8-sig", "replace"))
@@ -516,7 +522,7 @@ def build(months: int, out_dir: Path, log=print) -> None:
         sources["ae"] = {"latest": ae[0].month, "url": ae[0].url}
 
     # Cancer
-    ca = discover("cancer", months)
+    ca = discover("cancer", months, log)
     log(f"Cancer: {len(ca)} months")
     for f in ca:
         rows = parse_cancer(fetch(f.url).decode("utf-8-sig", "replace"))
@@ -528,7 +534,7 @@ def build(months: int, out_dir: Path, log=print) -> None:
         sources["cancer"] = {"latest": ca[0].month, "url": ca[0].url}
 
     # RTT
-    rt = discover("rtt", months)
+    rt = discover("rtt", months, log)
     log(f"RTT: {len(rt)} months")
     for f in rt:
         month, rows = parse_rtt_zip(fetch(f.url))
@@ -538,6 +544,9 @@ def build(months: int, out_dir: Path, log=print) -> None:
     if rt:
         sources["rtt"] = {"latest": rt[0].month, "url": rt[0].url}
 
+    if not orgs:
+        raise SystemExit("No NHS England data files were found, so nothing was written. "
+                         "See the lines above for what each statistics page returned.")
     org_dir = out_dir / "orgs"
     org_dir.mkdir(parents=True, exist_ok=True)
     index = []

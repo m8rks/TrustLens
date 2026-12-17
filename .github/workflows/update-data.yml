@@ -1,5 +1,7 @@
 name: Update NHS data
 
+# NHS England publishes A&E, RTT and cancer statistics on the second Thursday
+# of each month. Running daily picks up new files and revisions within a day.
 on:
   schedule:
     - cron: "30 10 * * *"
@@ -29,5 +31,6 @@ jobs:
             echo "No changes"
           else
             git commit -m "Update NHS data $(date -u +%Y-%m-%d)"
+            git pull --rebase
             git push
           fi

@@ -11,6 +11,22 @@ There are four parts:
 
 ---
 
+## Updating to version 3
+
+If you already have the app running, this is all you need to do:
+
+1. Quit Xcode.
+2. Open **Terminal**, type `cd ~/Documents/TrustLens-repo/ios` and press **Return**.
+3. Type `git pull` and press **Return** to get the latest files.
+4. Type `xcodegen` and press **Return**. You need to do this again because version 3 adds new files and a new settings file (Info.plist).
+5. Open **Documents → TrustLens-repo → ios → TrustLens.xcodeproj**, check your Team under **Signing & Capabilities**, and press **▶ Run**.
+
+Tips:
+- **In the Xcode Simulator**, "Use my location" needs a pretend location first. In the Simulator's menu bar choose **Features → Location → Apple** (or **Custom Location**), then tap "Use my location".
+- **On a real iPhone**, notifications about new figures only work if **Background App Refresh** is on: **Settings → General → Background App Refresh**.
+
+---
+
 ## Part 1: What you need
 
 - **A Mac** running a recent version of macOS. Xcode only runs on a Mac.
@@ -190,6 +206,17 @@ With a free Apple ID, apps you install this way stop opening after **7 days**. T
 To avoid this, or to share the app with other people through TestFlight, you'd need to join the Apple Developer Program, which costs US$99 a year (charged in your local currency).
 
 ---
+
+## Monthly data refresh
+
+NHS England's website blocks GitHub's servers, so the data is rebuilt on your Mac instead.
+A background job runs at 12:00 on the 15th and 25th of each month (or when the Mac next wakes up),
+rebuilds the data and uploads it to GitHub if anything changed. It works from its own copy of the
+repo in `~/Library/Application Support/TrustLens/repo`, because macOS does not let background jobs
+read the Documents folder.
+
+- Log: `~/Library/Logs/TrustLens-data.log`
+- Run it by hand: `~/Documents/TrustLens-repo/scripts/refresh-data.sh` (works from either copy)
 
 ## Updating to a new version
 

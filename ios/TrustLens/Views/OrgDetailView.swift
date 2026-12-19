@@ -40,6 +40,7 @@ struct OrgDetailView: View {
     @Environment(DataStore.self) private var store
     @AppStorage(TermMode.storageKey) private var mode: TermMode = .simple
     @State private var model: OrgDetailModel
+    @State private var category: OrgCategory?
 
     init(summary: OrgSummary) { _model = State(initialValue: OrgDetailModel(summary: summary)) }
 
@@ -54,22 +55,17 @@ struct OrgDetailView: View {
                 if !model.loaded {
                     HStack { Spacer(); ProgressView("Loading the latest figures\u{2026}"); Spacer() }.padding(.top, 30)
                 } else if let perf = model.performance {
-                    let code = model.summary.orgId
-                    if !perf.ae.isEmpty {
-                        AESection(code: code, data: perf.ae, england: model.england?.ae ?? [], benchmarks: store.benchmarks)
+                    let cats = OrgCategory.available(perf)
+                    if cats.count > 1 {
+                        CategoryChips(categories: cats, selection: $category)
                     }
-                    if !perf.rtt.isEmpty {
-                        RTTSection(code: code, data: perf.rtt, england: model.england?.rtt ?? [], benchmarks: store.benchmarks)
-                    }
-                    if !perf.cancer.isEmpty {
-                        CancerSection(code: code, data: perf.cancer, england: model.england?.cancer ?? [], benchmarks: store.benchmarks)
-                    }
+                    figures(perf, showing: cats.contains(category ?? .all) ? (category ?? .all) : .all)
                 } else {
                     Card {
-                        Label(model.performanceError.map { "Performance figures couldn\u{2019}t be loaded: \($0)" }
+                        Label(model.performanceError.map { "Figures couldn\u{2019}t be loaded: \($0)" }
                               ?? (mode == .simple
-                                  ? "NHS England doesn\u{2019}t publish A&E, waiting list or cancer figures for this organisation. GP practices and some specialist or mental health trusts aren\u{2019}t covered."
-                                  : "Not present in the A&E, RTT or Cancer Waiting Times provider returns."),
+                                  ? "There are no published NHS figures for this organisation in TrustLens yet. Pharmacies and some smaller providers aren\u{2019}t covered."
+                                  : "Not present in the A&E, RTT, Cancer, DM01, HCHS workforce or GP workforce returns."),
                               systemImage: "info.circle")
                             .foregroundStyle(.secondary)
                     }
@@ -119,6 +115,36 @@ struct OrgDetailView: View {
         .refreshable { await model.load() }
     }
 
+    // MARK: Figures, grouped into categories
+
+    @ViewBuilder
+    private func figures(_ perf: OrgPerformance, showing: OrgCategory) -> some View {
+        let code = model.summary.orgId
+        let eng = model.england
+        let show = { (c: OrgCategory) in showing == .all || showing == c }
+        if show(.urgent), !perf.ae.isEmpty {
+            AESection(code: code, data: perf.ae, england: eng?.ae ?? [], benchmarks: store.benchmarks)
+        }
+        if show(.planned), !perf.rtt.isEmpty {
+            RTTSection(code: code, data: perf.rtt, england: eng?.rtt ?? [], benchmarks: store.benchmarks)
+        }
+        if show(.planned), !perf.diag.isEmpty {
+            DiagSection(code: code, data: perf.diag, tests: perf.diagTests, england: eng?.diag ?? [], benchmarks: store.benchmarks)
+        }
+        if show(.cancer), !perf.cancer.isEmpty {
+            CancerSection(code: code, data: perf.cancer, england: eng?.cancer ?? [], benchmarks: store.benchmarks)
+        }
+        if show(.patients), let gp = perf.gp {
+            GPPatientsSection(gp: gp)
+        }
+        if show(.staff), let gp = perf.gp {
+            GPStaffSection(code: code, gp: gp, benchmarks: store.benchmarks)
+        }
+        if show(.staff), let latest = perf.workforceLatest {
+            WorkforceSection(series: perf.workforce, latest: latest, england: eng?.workforceLatest, orgType: perf.orgType)
+        }
+    }
+
     // MARK: Hero card
 
     private var hero: some View {
@@ -165,6 +191,78 @@ struct OrgDetailView: View {
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(.white.opacity(0.18), in: Capsule())
+        }
+    }
+}
+
+// MARK: - Categories ------------------------------------------------------------------------
+
+enum OrgCategory: String, CaseIterable, Identifiable {
+    case all, urgent, planned, cancer, patients, staff
+    var id: String { rawValue }
+
+    func title(_ mode: TermMode) -> String {
+        switch (self, mode) {
+        case (.all, _): "All"
+        case (.urgent, .simple): "A&E"
+        case (.urgent, .expert): "Urgent & emergency"
+        case (.planned, .simple): "Waiting lists"
+        case (.planned, .expert): "Elective & diagnostics"
+        case (.cancer, _): "Cancer"
+        case (.patients, _): "Patients"
+        case (.staff, .simple): "Staff"
+        case (.staff, .expert): "Workforce"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .all: "square.grid.2x2"
+        case .urgent: "cross.case.fill"
+        case .planned: "calendar.badge.clock"
+        case .cancer: "stethoscope"
+        case .patients: "person.2.fill"
+        case .staff: "person.3.fill"
+        }
+    }
+
+    /// Only the categories this organisation has figures for.
+    static func available(_ p: OrgPerformance) -> [OrgCategory] {
+        var out: [OrgCategory] = [.all]
+        if !p.ae.isEmpty { out.append(.urgent) }
+        if !p.rtt.isEmpty || !p.diag.isEmpty { out.append(.planned) }
+        if !p.cancer.isEmpty { out.append(.cancer) }
+        if p.gp != nil { out.append(.patients) }
+        if p.gp != nil || p.workforceLatest != nil { out.append(.staff) }
+        return out
+    }
+}
+
+struct CategoryChips: View {
+    @AppStorage(TermMode.storageKey) private var mode: TermMode = .simple
+    let categories: [OrgCategory]
+    @Binding var selection: OrgCategory?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(categories) { c in
+                    let on = (selection ?? .all) == c
+                    Button {
+                        withAnimation(.snappy) { selection = c }
+                    } label: {
+                        Label(c.title(mode), systemImage: c.systemImage)
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(on ? AnyShapeStyle(Theme.heroGradient) : AnyShapeStyle(Theme.card), in: Capsule())
+                            .foregroundStyle(on ? Color.white : Theme.midBlue)
+                            .overlay(Capsule().strokeBorder(Theme.blue.opacity(on ? 0 : 0.25)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 2)
         }
     }
 }

@@ -15,6 +15,7 @@ struct SearchView: View {
     @State private var busy = false
     @State private var locating = false
     @State private var error: String?
+    @FocusState private var fieldFocused: Bool
 
     enum Kind: String, CaseIterable, Identifiable {
         case hospitals, gp
@@ -78,8 +79,7 @@ struct SearchView: View {
         }
         .background(Theme.page.ignoresSafeArea())
         .navigationTitle("TrustLens")
-        .searchable(text: $query, prompt: kind == .gp ? "Practice name or postcode" : "Hospital, trust or postcode")
-        .onSubmit(of: .search) { Task { await search(debounce: false) } }
+        .scrollDismissesKeyboard(.interactively)
         .navigationDestination(for: OrgSummary.self) { OrgDetailView(summary: $0) }
         .task(id: "\(query)|\(kind.rawValue)|\(store.sites.count)") { await search(debounce: true) }
     }
@@ -95,6 +95,7 @@ struct SearchView: View {
                  : "Search by trust or site name, postcode or current location. Data: NHS England monthly statistics.")
                 .font(.subheadline)
                 .opacity(0.9)
+            searchField
             Button {
                 Task { await useLocation() }
             } label: {
@@ -113,6 +114,31 @@ struct SearchView: View {
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.heroGradient, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    /// A search box that is always visible (the navigation-bar search field
+    /// from v2 was hidden on newer iOS layouts).
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.secondary)
+            TextField("Search", text: $query,
+                      prompt: Text(kind == .gp ? "Practice name or postcode" : "Hospital, trust or postcode")
+                        .foregroundStyle(Color.secondary))
+                .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($fieldFocused)
+                .onSubmit { Task { await search(debounce: false) } }
+            if !query.isEmpty {
+                Button { query = ""; nearby = [] } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondary)
+                }
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     // MARK: Actions
@@ -161,6 +187,7 @@ struct SearchView: View {
         do {
             let loc = try await LocationProvider.shared.current()
             query = ""
+            fieldFocused = false
             showNearby(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, label: "Closest to where you are now")
         } catch {
             self.error = error.localizedDescription

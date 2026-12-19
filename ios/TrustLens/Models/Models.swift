@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 // MARK: - ODS (Organisation Data Service) ------------------------------------
 
@@ -105,6 +105,117 @@ struct OrgPerformance: Codable {
     let ae: [AEMonth]
     let cancer: [CancerMonth]
     let rtt: [RTTMonth]
+    let diag: [DiagMonth]
+    let diagTests: [DiagTest]
+    let workforce: [WorkforceMonth]
+    let workforceLatest: WorkforceLatest?
+    let orgType: String?
+    let benchmarkGroup: String?
+    let gp: GPStats?
+
+    enum CodingKeys: String, CodingKey {
+        case code, name, ae, cancer, rtt, diag, diagTests, workforce, workforceLatest, orgType, benchmarkGroup, gp
+    }
+
+    /// Every collection is optional in the file, so older data and GP practices both decode.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = try c.decode(String.self, forKey: .code)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? code
+        ae = try c.decodeIfPresent([AEMonth].self, forKey: .ae) ?? []
+        cancer = try c.decodeIfPresent([CancerMonth].self, forKey: .cancer) ?? []
+        rtt = try c.decodeIfPresent([RTTMonth].self, forKey: .rtt) ?? []
+        diag = try c.decodeIfPresent([DiagMonth].self, forKey: .diag) ?? []
+        diagTests = try c.decodeIfPresent([DiagTest].self, forKey: .diagTests) ?? []
+        workforce = try c.decodeIfPresent([WorkforceMonth].self, forKey: .workforce) ?? []
+        workforceLatest = try c.decodeIfPresent(WorkforceLatest.self, forKey: .workforceLatest)
+        orgType = try c.decodeIfPresent(String.self, forKey: .orgType)
+        benchmarkGroup = try c.decodeIfPresent(String.self, forKey: .benchmarkGroup)
+        gp = try c.decodeIfPresent(GPStats.self, forKey: .gp)
+    }
+
+    var hasHospitalFigures: Bool { !ae.isEmpty || !rtt.isEmpty || !cancer.isEmpty || !diag.isEmpty }
+}
+
+/// Diagnostic tests (DM01): waiting list and waits of 6 weeks or more.
+struct DiagMonth: Codable, Identifiable {
+    let month: String
+    let waiting: Int
+    let over6: Int
+    let pct6: Double?
+    let activity: Int
+    var id: String { month }
+}
+
+struct DiagTest: Codable, Identifiable {
+    let test: String
+    let waiting: Int
+    let over6: Int
+    let pct6: Double?
+    var id: String { test }
+}
+
+/// NHS Digital hospital and community workforce, total staff per month.
+struct WorkforceMonth: Codable, Identifiable {
+    let month: String
+    let fte: Double
+    let headcount: Int
+    var id: String { month }
+}
+
+struct WorkforceLatest: Codable {
+    let month: String
+    let fte: Double
+    let headcount: Int
+    let groups: [WorkforceGroup]
+}
+
+struct WorkforceGroup: Codable, Identifiable {
+    let group: String
+    let fte: Double
+    let headcount: Int
+    var id: String { group }
+}
+
+/// GP practice patients and staff (NHS Digital GP workforce and registered patients).
+struct GPStats: Codable {
+    let month: String
+    let pcn: String?
+    let icb: String?
+    let patients: Int
+    let male: Int
+    let female: Int
+    let ages: [AgeBand]
+    let gpFte: Double
+    let gpHeadcount: Int
+    let nurseFte: Double
+    let nurseHeadcount: Int
+    let dpcFte: Double
+    let dpcHeadcount: Int
+    let adminFte: Double
+    let adminHeadcount: Int
+    let patientsPerGp: Double?
+    let gpDataComplete: Bool?
+    let patientsLatest: Int?
+    let patientsMonth: String?
+
+    struct AgeBand: Codable, Identifiable {
+        let band: String
+        let patients: Int
+        var id: String { band }
+        var label: String {
+            switch band {
+            case "0TO4": "0–4"
+            case "5TO14": "5–14"
+            case "15TO44": "15–44"
+            case "45TO64": "45–64"
+            case "65TO74": "65–74"
+            case "75TO84": "75–84"
+            case "85PLUS": "85+"
+            default: band
+            }
+        }
+    }
 }
 
 struct AEMonth: Codable, Identifiable {
@@ -169,6 +280,8 @@ struct NearbySite: Identifiable, Hashable {
 struct Benchmark: Codable {
     let month: String
     let higherIsBetter: Bool
+    /// What is being ranked, e.g. "NHS trusts" or "GP practices".
+    let peers: String?
     let england: Double?
     let values: [Entry]
 
@@ -307,4 +420,125 @@ struct AreaIndicator: Identifiable {
         }
     }
     enum Comparison { case better, worse, similar, higher, lower, unknown }
+}
+
+// MARK: - Map places -------------------------------------------------------------
+
+/// What kind of organisation a map pin is.
+enum PlaceKind: String, CaseIterable, Identifiable, Codable {
+    case hospital, gp, pharmacy, mental, community, ambulance, acute, trust
+    var id: String { rawValue }
+
+    func label(_ mode: TermMode) -> String {
+        switch (self, mode) {
+        case (.hospital, _): "Hospitals"
+        case (.gp, .simple): "GP surgeries"
+        case (.gp, .expert): "GP practices"
+        case (.pharmacy, _): "Pharmacies"
+        case (.mental, .simple): "Mental health"
+        case (.mental, .expert): "Mental health trusts"
+        case (.community, .simple): "Community health"
+        case (.community, .expert): "Community trusts"
+        case (.ambulance, .simple): "Ambulance services"
+        case (.ambulance, .expert): "Ambulance trusts"
+        case (.acute, _): "Hospital trust HQs"
+        case (.trust, _): "Other NHS trusts"
+        }
+    }
+
+    func singular(_ mode: TermMode) -> String {
+        switch (self, mode) {
+        case (.hospital, _): "Hospital"
+        case (.gp, .simple): "GP surgery"
+        case (.gp, .expert): "GP practice"
+        case (.pharmacy, _): "Pharmacy"
+        case (.mental, _): "Mental health trust"
+        case (.community, _): "Community health trust"
+        case (.ambulance, _): "Ambulance service"
+        case (.acute, _): "Hospital trust headquarters"
+        case (.trust, _): "NHS trust"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .hospital: "cross.fill"
+        case .gp: "stethoscope"
+        case .pharmacy: "pills.fill"
+        case .mental: "brain.head.profile"
+        case .community: "house.fill"
+        case .ambulance: "light.beacon.max.fill"
+        case .acute: "building.2.fill"
+        case .trust: "building.columns.fill"
+        }
+    }
+
+    /// Fixed categorical colours (dataviz reference palette); the icon carries identity too.
+    var color: Color {
+        switch self {
+        case .hospital: Color(light: 0x257DE0, dark: 0x338CED)   // blue
+        case .gp: Color(light: 0x00A888, dark: 0x00B894)         // aqua
+        case .pharmacy: Color(light: 0x008A17, dark: 0x0AAC23)   // green
+        case .mental: Color(light: 0x6A4CE2, dark: 0x9887EF)     // violet
+        case .community: Color(light: 0xF47230, dark: 0xE76624)  // orange
+        case .ambulance: Color(light: 0xEC4647, dark: 0xEB6263)  // red
+        case .acute: Color(light: 0x1B64BE, dark: 0x2370CD)      // deep blue
+        case .trust: Color(light: 0xE24D8B, dark: 0xEE7FAC)      // magenta
+        }
+    }
+
+    /// Bigger organisations win when there are too many pins to show.
+    var priority: Int {
+        switch self {
+        case .hospital: 0
+        case .ambulance, .mental, .community, .acute, .trust: 1
+        case .gp: 2
+        case .pharmacy: 3
+        }
+    }
+
+    /// ODS role text for the organisation page.
+    var roleDescription: String {
+        switch self {
+        case .gp: "GP PRACTICE"
+        case .pharmacy: "PHARMACY"
+        default: "NHS TRUST"
+        }
+    }
+}
+
+struct Place: Identifiable, Hashable {
+    let code: String
+    let name: String
+    let kind: PlaceKind
+    let lat: Double
+    let lon: Double
+    /// For a hospital site, the trust that runs it.
+    let parent: String?
+    var id: String { code }
+}
+
+/// places.json: {"columns": [...], "places": [[code, name, kind, lat, lon, parent], ...]}
+struct PlacesFile: Decodable {
+    let places: [Place]
+
+    private enum Keys: String, CodingKey { case places }
+
+    init(from decoder: Decoder) throws {
+        var rows = try decoder.container(keyedBy: Keys.self).nestedUnkeyedContainer(forKey: .places)
+        var out: [Place] = []
+        while !rows.isAtEnd {
+            var r = try rows.nestedUnkeyedContainer()
+            let code = try r.decode(String.self)
+            let name = try r.decode(String.self)
+            let kindRaw = try r.decode(String.self)
+            let lat = try r.decode(Double.self)
+            let lon = try r.decode(Double.self)
+            let parent = (try? r.decodeIfPresent(String.self)) ?? nil
+            guard let kind = PlaceKind(rawValue: kindRaw) else { continue }
+            out.append(Place(code: code, name: name, kind: kind, lat: lat, lon: lon,
+                             parent: parent?.isEmpty == false ? parent : nil))
+        }
+        places = out
+    }
 }

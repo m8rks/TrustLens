@@ -25,8 +25,9 @@ struct HTTP {
         return URLSession(configuration: config)
     }()
 
-    func get<T: Decodable>(_ type: T.Type, from url: URL, allowStale: Bool = true) async throws -> T {
+    func get<T: Decodable>(_ type: T.Type, from url: URL, allowStale: Bool = true, fresh: Bool = false) async throws -> T {
         var request = URLRequest(url: url)
+        if fresh { request.cachePolicy = .reloadIgnoringLocalCacheData }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         do {
             let (data, response) = try await session.data(for: request)
@@ -83,12 +84,18 @@ enum ODSClient {
 // MARK: - NHS England performance (pipeline output) ------------------------------
 
 enum PerformanceClient {
-    static func index() async throws -> DataIndex {
-        try await HTTP.shared.get(DataIndex.self, from: AppConfig.dataBaseURL.appending(path: "index.json"))
+    static func index(fresh: Bool = false) async throws -> DataIndex {
+        try await HTTP.shared.get(DataIndex.self, from: AppConfig.dataBaseURL.appending(path: "index.json"),
+                                  allowStale: !fresh, fresh: fresh)
     }
 
     static func sites() async throws -> [HospitalSite] {
         try await HTTP.shared.get([HospitalSite].self, from: AppConfig.dataBaseURL.appending(path: "sites.json"))
+    }
+
+    /// Every organisation on the map (hospital sites, trust HQs, GP practices, pharmacies).
+    static func places() async throws -> [Place] {
+        try await HTTP.shared.get(PlacesFile.self, from: AppConfig.dataBaseURL.appending(path: "places.json")).places
     }
 
     /// Every trust's latest figure for each headline metric, keyed by Metric raw value.

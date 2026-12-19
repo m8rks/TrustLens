@@ -1,9 +1,15 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct TrustLensApp: App {
     @State private var favourites = Favourites()
     @State private var store = DataStore()
+    @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -11,7 +17,17 @@ struct TrustLensApp: App {
                 .environment(favourites)
                 .environment(store)
                 .tint(Theme.blue)
-                .task { await store.load() }
+                .task {
+                    await store.load()
+                    // Remember what is published now, so a later notification only lists what is new.
+                    await RefreshNotifier.checkForNewData(notify: false)
+                }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { RefreshNotifier.schedule() }
+        }
+        .backgroundTask(.appRefresh(RefreshNotifier.taskID)) {
+            await RefreshNotifier.handleBackgroundRefresh()
         }
     }
 }
@@ -21,8 +37,10 @@ struct RootView: View {
         TabView {
             NavigationStack { SearchView() }
                 .tabItem { Label("Find", systemImage: "magnifyingglass") }
+            NavigationStack { OrgMapView() }
+                .tabItem { Label("Map", systemImage: "map.fill") }
             NavigationStack { AreaLookupView() }
-                .tabItem { Label("Local area", systemImage: "map") }
+                .tabItem { Label("Local area", systemImage: "chart.bar.doc.horizontal") }
             NavigationStack { SettingsView() }
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
@@ -37,6 +55,26 @@ final class DataStore {
     private(set) var benchmarks: [String: Benchmark] = [:]
     private(set) var loaded = false
     private(set) var error: String?
+    private(set) var places: [Place] = []
+    private(set) var placesState: PlacesState = .notLoaded
+
+    enum PlacesState: Equatable { case notLoaded, loading, loaded, failed }
+
+    /// The map file is ~1–2 MB, so it is only fetched when the Map tab opens.
+    func loadPlaces() async {
+        guard placesState == .notLoaded || placesState == .failed else { return }
+        placesState = .loading
+        if let p = try? await PerformanceClient.places(), !p.isEmpty {
+            places = p
+            placesState = .loaded
+        } else if !sites.isEmpty {
+            // Older data without places.json: show hospital sites only.
+            places = sites.map { Place(code: $0.code, name: $0.name, kind: .hospital, lat: $0.lat, lon: $0.lon, parent: $0.trust) }
+            placesState = .loaded
+        } else {
+            placesState = .failed
+        }
+    }
 
     func load() async {
         async let index = try? PerformanceClient.index()

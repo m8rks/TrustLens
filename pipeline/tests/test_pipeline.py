@@ -37,7 +37,7 @@ def rtt_csv() -> str:
             vals[idx] = v
         total = sum(vals)
         return (f"RTT-October-2026,Q1,PARENT,RRK,UNIVERSITY HOSPITALS BIRMINGHAM NHS FOUNDATION TRUST,"
-                f"C1,CP,{comm},COMM,{part},desc,{tf},tfname," + ",".join(map(str, vals)) + f",{total},{unknown},{total+unknown}")
+                f"C1,CP,{comm},COMM,{part},desc,{tf},tfname," + ",".join(map(str, vals)) + f",,{unknown},{total+unknown}")  # "Total" blank, as in real extracts
     rows = [
         # two commissioners, incomplete, all specialties
         row("06Q", "Part_2", "C_999", {0: 10, 17: 5, 18: 4, 52: 3, 70: 2, 104: 1}, unknown=7),
@@ -68,6 +68,66 @@ CANCER_YEAR_HTML = """
 <a href="https://www.england.nhs.uk/statistics/wp-content/uploads/sites/2/2026/06/April-2026-Monthly-Combined-CSV-Provisional-New-ICB-Structure.csv">April 2026 Monthly Combined CSV Provisional New ICB Structure</a>
 <a href="https://www.england.nhs.uk/statistics/wp-content/uploads/sites/2/2026/07/April-2026-Monthly-Combined-CSV-Provisional-Old-ICB-Structure.csv">April 2026 Monthly Combined CSV Provisional</a>
 """
+
+
+def diag_csv() -> str:
+    bins = [f"{i:02d} < {i+1:02d} {'Week' if i == 0 else 'Weeks'}" for i in range(13)] + ["13+ Weeks"]
+    header = ('"Period","Provider Parent Org Code","Provider Parent Name","Provider Org Code","Provider Org Name",'
+              '"Commissioner Parent Org Code","Commissioner Parent Name","Commissioner Org Code","Commissioner Org Name",'
+              '"Diagnostic Tests Sort Order","Diagnostic Tests",' + ",".join(f'"{b}"' for b in bins)
+              + ',"Total WL","Waiting List Activity","Planned Activity","Unscheduled Activity","Total Activity"')
+    def row(comm, test, values, activity):
+        vals = [0] * 14
+        for i, v in values.items():
+            vals[i] = v
+        cells = ["DM01-OCTOBER-2026", "Q1", "P", "RRK", "UNIVERSITY HOSPITALS BIRMINGHAM NHS FOUNDATION TRUST",
+                 "Q1", "P", comm, "C", "1", test] + [str(v) for v in vals] + [str(sum(vals)), "0", "0", "0", str(activity)]
+        return ",".join(f'"{c}"' for c in cells)
+    rows = [row("06Q", "MRI", {0: 50, 6: 5, 13: 5}, 100), row("06Q", "TOTAL", {0: 80, 5: 10, 6: 5, 13: 5}, 300),
+            row("15E", "TOTAL", {1: 18, 7: 2}, 50)]
+    return header + "\n" + "\n".join(rows) + "\n"
+
+
+WORKFORCE_CSV = """\ufeffDATA_MONTH,DATA_LEVEL,NHSE_REGION_CODE,NHSE_REGION_NAME,ICS_CODE,ICS_NAME,ORG_CODE,ORG_NAME,CLUSTER_GROUP,BENCHMARK_GROUP,MAIN_STAFF_GROUP,STAFF_GROUP_1,FTE,HEADCOUNT
+2026-08-31,Organisation,Y56,London,QKK,South East London,RJ1,Guy's and St Thomas' NHS Foundation Trust,Acute,Acute - Teaching,All staff groups,All staff groups,22000,23700
+2026-09-30,Organisation,Y56,London,QKK,South East London,RJ1,Guy's and St Thomas' NHS Foundation Trust,Acute,Acute - Teaching,All staff groups,All staff groups,22234.72745,23898
+2026-09-30,Organisation,Y56,London,QKK,South East London,RJ1,Guy's and St Thomas' NHS Foundation Trust,Acute,Acute - Teaching,Professionally qualified clinical staff,All staff groups,13379.43071,14463
+2026-09-30,Organisation,Y56,London,QKK,South East London,RJ1,Guy's and St Thomas' NHS Foundation Trust,Acute,Acute - Teaching,Professionally qualified clinical staff,HCHS doctors (All grades),4000,4300
+2026-09-30,Organisation,Y56,London,QKK,South East London,RJ1,Guy's and St Thomas' NHS Foundation Trust,Acute,Acute - Teaching,Professionally qualified clinical staff,Consultant,1500,1600
+2026-09-30,Organisation,Y56,London,QKK,South East London,RJ1,Guy's and St Thomas' NHS Foundation Trust,Acute,Acute - Teaching,Professionally qualified clinical staff,Nurses &amp; health visitors,7000,7500
+2026-09-30,Organisation,Y56,London,QKK,South East London,RJ1,Guy's and St Thomas' NHS Foundation Trust,Acute,Acute - Teaching,Support to clinical staff,All staff groups,5000,5300
+2026-09-30,Organisation,Y56,London,QKK,South East London,RJ1,Guy's and St Thomas' NHS Foundation Trust,Acute,Acute - Teaching,NHS infrastructure support,All staff groups,3800,4100
+2026-09-30,NHS England region,Y56,London,,,Y56,London,N/A,N/A,All staff groups,All staff groups,200000,210000
+2026-09-30,National,,,,,,England,N/A,N/A,All staff groups,All staff groups,1400000,1500000
+2025-09-30,Organisation,,,,,5LA,Old PCT,PCT,Primary Care Trust,All staff groups,All staff groups,10,10
+"""
+
+GPW_HEADER = ("PRAC_CODE,PRAC_NAME,PCN_CODE,PCN_NAME,SUB_ICB_CODE,SUB_ICB_NAME,ICB_CODE,ICB_NAME,REGION_CODE,REGION_NAME,"
+              "TOTAL_PATIENTS,TOTAL_MALE,TOTAL_FEMALE,TOTAL_UNKNOWN_GENDER,"
+              + ",".join(f"{s}_PATIENTS_{b}" for s in ("MALE", "FEMALE") for b in p.GP_AGE_BANDS)
+              + ",GP_SOURCE,NURSE_SOURCE,DPC_SOURCE,ADMIN_SOURCE,TOTAL_GP_HC,TOTAL_GP_FTE,TOTAL_NURSES_HC,TOTAL_NURSES_FTE,"
+              "TOTAL_DPC_HC,TOTAL_DPC_FTE,TOTAL_ADMIN_HC,TOTAL_ADMIN_FTE")
+GPW_CSV = "\ufeff" + GPW_HEADER + "\n" + "\n".join([
+    "A81001,THE DENSHAM SURGERY,U1,STOCKTON PCN,16C,S,QHM,NHS North East ICB,Y63,NE,3645,1807,1838,0,"
+    + ",".join(["100"] * 14) + ",Fully provided,Fully provided,Fully provided,Fully provided,4,2.5,4,1,2,1.5,6,5",
+    "A81002,QUEENS PARK MEDICAL CENTRE,U2,NORTH STOCKTON PCN,16C,S,QHM,NHS North East ICB,Y63,NE,18303,9014,9289,0,"
+    + ",".join(["1000"] * 14) + ",Fully provided,Fully provided,Fully provided,Fully provided,12,9,6,5,8,7,20,18",
+]) + "\n"
+
+GP_PATIENTS_CSV = """PUBLICATION,EXTRACT_DATE,TYPE,SUB_ICB_LOCATION_CODE,ONS_SUB_ICB_LOCATION_CODE,CODE,POSTCODE,SEX,AGE,NUMBER_OF_PATIENTS
+GP_PRAC_PAT_LIST,2026-12-01,GP,16C,E38000247,A81001,TS18 1HU,ALL,ALL,3650
+GP_PRAC_PAT_LIST,2026-12-01,GP,16C,E38000247,A81002,TS18 2AW,ALL,ALL,18310
+"""
+
+ODS_ETR = """"RJ1","GUY'S AND ST THOMAS' NHS FOUNDATION TRUST","Y56","QKK","GUY'S HOSPITAL","","","LONDON","","SE1 9RT","19930401","","ACTIVE"
+"RX9","EAST MIDLANDS AMBULANCE SERVICE NHS TRUST","Y60","QJ2","1 HORIZON PLACE","","","NOTTINGHAM","","NG8 6PY","19990401","","ACTIVE"
+"RXX","CLOSED TRUST","Y60","QJ2","","","","","","NG1 1AA","19990401","20200331","INACTIVE"
+"""
+
+WF_YEAR_HTML = """<a href="/data-and-information/publications/statistical/nhs-workforce-statistics/october-2026">October 2026</a>
+<a href="/data-and-information/publications/statistical/nhs-workforce-statistics/september-2026">September 2026</a>
+<a href="/data-and-information/publications/statistical/other-series/june-2026">x</a>"""
+
 
 RTT_YEAR_HTML = """
 <a href="https://www.england.nhs.uk/statistics/wp-content/uploads/sites/2/2026/12/Full-CSV-data-file-Oct26-ZIP-4M-OxlPCI.zip">Full CSV data file Oct26 (ZIP, 3M)</a>
@@ -181,6 +241,59 @@ class Sites(unittest.TestCase):
         self.assertEqual(got, [{"code": "RBB", "name": "A TRUST", "trust": "RBB", "postcode": "B1 1AA"}])
 
 
+class NewSources(unittest.TestCase):
+    def test_diag(self):
+        month, rows = p.parse_diag_rows(__import__("csv").DictReader(io.StringIO(diag_csv())))
+        self.assertEqual(month, "2026-10")
+        r = rows["RRK"]
+        self.assertEqual(r["waiting"], 100 + 20)
+        self.assertEqual(r["over6"], 5 + 5 + 2)          # 6-7 weeks, 13+ and 7-8 weeks; 5-6 weeks excluded
+        self.assertAlmostEqual(r["pct6"], round(12 / 120, 4))
+        self.assertEqual(r["activity"], 350)
+        self.assertEqual(r["tests"][0], {"test": "MRI", "waiting": 60, "over6": 10, "pct6": round(10 / 60, 4)})
+        self.assertEqual(rows["ENGLAND"]["waiting"], 120)
+
+    def test_diag_files(self):
+        html = '<a href="https://www.england.nhs.uk/statistics/wp-content/uploads/sites/2/2026/12/DM01-OCTOBER-2026-full-extract_HHJF49-1.zip">DM01 October 2026 CSV extract (ZIP)</a>' \
+               '<a href="/x/DM01-SEPTEMBER-2026-full-extract_BT5O0T.zip">Full extract</a><a href="/x/Provider-October-2026.xls">Provider</a>'
+        files = p.diag_files(p.links_on(html))
+        self.assertEqual([f.month for f in files], ["2026-10", "2026-09"])
+
+    def test_workforce(self):
+        wf = p.parse_workforce_rows(__import__("csv").DictReader(io.StringIO(WORKFORCE_CSV.lstrip("\ufeff"))))
+        self.assertEqual(set(wf), {"RJ1", "ENGLAND"})     # region and closed PCT dropped
+        rj1 = wf["RJ1"]
+        self.assertEqual(rj1["cluster"], "Acute")
+        self.assertEqual([m["month"] for m in rj1["series"]], ["2026-08", "2026-09"])
+        groups = {g["group"]: g["fte"] for g in rj1["latest"]["groups"]}
+        self.assertEqual(groups, {"doctors": 4000, "nurses": 7000, "support": 5000, "infrastructure": 3800})
+        self.assertEqual(rj1["latest"]["headcount"], 23898)
+
+    def test_gp(self):
+        gp = p.parse_gp_workforce_rows(__import__("csv").DictReader(io.StringIO(GPW_CSV.lstrip("\ufeff"))))
+        a = gp["A81001"]
+        self.assertEqual(a["patients"], 3645)
+        self.assertEqual(a["gpFte"], 2.5)
+        self.assertEqual(a["patientsPerGp"], round(3645 / 2.5))
+        self.assertEqual(a["ages"][0], {"band": "0TO4", "patients": 200})
+        self.assertTrue(a["gpDataComplete"])
+        pats = p.parse_gp_patients_rows(__import__("csv").DictReader(io.StringIO(GP_PATIENTS_CSV)))
+        self.assertEqual(pats["A81002"], {"patients": 18310, "postcode": "TS18 2AW", "month": "2026-12"})
+
+    def test_ods_report_and_kind(self):
+        rows = p.parse_ods_report(ODS_ETR)
+        self.assertEqual([r["code"] for r in rows], ["RJ1", "RX9"])
+        self.assertEqual(rows[0]["postcode"], "SE1 9RT")
+        self.assertEqual(p.trust_kind("RX9", "EAST MIDLANDS AMBULANCE SERVICE NHS TRUST", None, False), "ambulance")
+        self.assertEqual(p.trust_kind("RJ1", "X", "Acute", True), "acute")
+        self.assertEqual(p.trust_kind("RXT", "X", "Mental Health", False), "mental")
+
+    def test_digital_month_pages(self):
+        pages = p.digital_month_pages("nhs-workforce-statistics", WF_YEAR_HTML)
+        self.assertEqual([m for m, _ in pages], ["2026-10", "2026-09"])
+        self.assertTrue(pages[0][1].startswith("https://digital.nhs.uk/"))
+
+
 class Build(unittest.TestCase):
     def test_build_end_to_end(self):
         import json, tempfile
@@ -191,8 +304,25 @@ class Build(unittest.TestCase):
             "ae": [p.DataFile("2026-11", "u-ae", "Monthly A&E November 2026 (CSV)")],
             "cancer": [p.DataFile("2026-10", "u-ca", "October 2026 Monthly Combined CSV Provisional")],
             "rtt": [p.DataFile("2026-10", "u-rtt", "Full CSV data file Oct26")],
+            "diag": [p.DataFile("2026-10", "u-dg", "DM01 October 2026")],
         }
-        blobs = {"u-ae": AE_CSV.encode(), "u-ca": CANCER_CSV.encode(), "u-rtt": zbuf.getvalue()}
+        def zipped(name, text):
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, "w") as zf:
+                zf.writestr(name, text)
+            return b.getvalue()
+        blobs = {"u-ae": AE_CSV.encode(), "u-ca": CANCER_CSV.encode(), "u-rtt": zbuf.getvalue(),
+                 "u-dg": zipped("DM01-OCTOBER-2026-full-extract.csv", diag_csv()),
+                 "u-wf": zipped("Core 1. Staff group - England, NHSE region, ICS and org, Sep-26.csv", WORKFORCE_CSV),
+                 "u-gpw": zipped("1 General Practice \u2013 November 2026 Practice Level - Detailed.csv", GPW_CSV),
+                 "u-gpp": zipped("gp-reg-pat-prac-all.csv", GP_PATIENTS_CSV),
+                 p.ODS_REPORT + "etr": ODS_ETR.encode()}
+        digital = {"nhs-workforce-statistics": ("2026-09", "u-wf"),
+                   "general-and-personal-medical-services": ("2026-11", "u-gpw"),
+                   "patients-registered-at-a-gp-practice": ("2026-12", "u-gpp")}
+        orig_extra = (p.find_digital_file, p.geocode)
+        p.find_digital_file = lambda series, wanted, log=None: digital[series]
+        p.geocode = lambda pcs: {pc: (51.5, -0.1) for pc in pcs}
         orig = (p.discover, p.fetch)
         orig_sites = p.build_sites
         p.build_sites = lambda orgs, log=None: [{"code": "RRK02", "name": "QE", "trust": "RRK", "postcode": "B15 2GW", "lat": 52.45, "lon": -1.94}]
@@ -215,12 +345,32 @@ class Build(unittest.TestCase):
                 self.assertEqual(bench["rtt_pct18"]["values"], [])                            # RRK list < 1000
                 self.assertAlmostEqual(bench["cancer_d62"]["values"][0]["value"], 0.7471)
                 self.assertFalse(bench["rtt_over52_share"]["higherIsBetter"])
+                self.assertEqual(rrk["diag"][0]["over6"], 12)
+                self.assertEqual(rrk["diagTests"][0]["test"], "MRI")
+                self.assertEqual(bench["diag_pct6"]["values"], [])                          # list < 500
+                self.assertFalse(bench["diag_pct6"]["higherIsBetter"])
+                rj1 = json.loads((out / "orgs" / "RJ1.json").read_text())
+                self.assertEqual(rj1["orgType"], "Acute")
+                self.assertEqual(rj1["workforceLatest"]["fte"], 22234.7)
+                self.assertEqual(eng["workforce"][-1]["fte"], 1400000)
+                gp = json.loads((out / "orgs" / "A81002.json").read_text())
+                self.assertEqual(gp["gp"]["patientsLatest"], 18310)
+                self.assertEqual(gp["gp"]["month"], "2026-11")
+                self.assertEqual([r["code"] for r in bench["gp_patients_per_gp"]["values"]], ["A81001", "A81002"])
+                self.assertEqual(bench["gp_patients_per_gp"]["peers"], "GP practices")
+                places = json.loads((out / "places.json").read_text())["places"]
+                kinds = {pl[0]: pl[2] for pl in places}
+                self.assertEqual(kinds, {"RRK02": "hospital", "RJ1": "acute", "RX9": "ambulance",
+                                         "A81001": "gp", "A81002": "gp"})
+                index = json.loads((out / "index.json").read_text())
+                self.assertEqual(set(index["sources"]), {"ae", "cancer", "rtt", "diag", "workforce", "gp", "gpPatients"})
                 idx1 = (out / "index.json").read_text()
                 p.build(13, out, log=lambda *_: None)   # unchanged data -> index untouched
                 self.assertEqual(idx1, (out / "index.json").read_text())
         finally:
             p.discover, p.fetch = orig
             p.build_sites = orig_sites
+            p.find_digital_file, p.geocode = orig_extra
 
 
 if __name__ == "__main__":

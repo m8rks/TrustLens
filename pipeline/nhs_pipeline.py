@@ -26,6 +26,7 @@ import json
 import re
 import sys
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -39,12 +40,15 @@ HUBS = {
     "ae": f"{BASE}/statistics/statistical-work-areas/ae-waiting-times-and-activity/",
     "rtt": f"{BASE}/statistics/statistical-work-areas/rtt-waiting-times/",
     "cancer": f"{BASE}/statistics/statistical-work-areas/cancer-waiting-times/monthly-data-and-summaries/",
+    "diag": f"{BASE}/statistics/statistical-work-areas/diagnostics-waiting-times-and-activity/"
+            "monthly-diagnostics-waiting-times-and-activity/",
 }
 # Financial-year page links on each hub, e.g. "...-2026-27/"
 YEAR_PAGE_PATTERNS = {
     "ae": re.compile(r"ae-attendances-and-emergency-admissions-(\d{4})-(\d{2})/?$"),
     "rtt": re.compile(r"rtt-data-(\d{4})-(\d{2})/?$"),
     "cancer": re.compile(r"(\d{4})-(\d{2})-monthly-cancer-waiting-times-statistics/?$"),
+    "diag": re.compile(r"monthly-diagnostics-data-(\d{4})-(\d{2})/?$"),
 }
 
 MONTHS = {m.lower(): i for i, m in enumerate(
@@ -53,7 +57,8 @@ MONTHS = {m.lower(): i for i, m in enumerate(
 MONTH_ABBR = {k[:3]: v for k, v in MONTHS.items()}
 MONTH_ABBR["sept"] = 9
 
-USER_AGENT = "TrustLens-data-pipeline/1.0 (+open data reuse)"
+# digital.nhs.uk turns away clients that don't look like a browser.
+USER_AGENT = "Mozilla/5.0 (compatible; TrustLens-data-pipeline/1.0; +open data reuse)"
 
 
 # --------------------------------------------------------------------------- #
@@ -185,7 +190,7 @@ def rtt_files(links) -> list[DataFile]:
     )
 
 
-DISCOVER = {"ae": ae_files, "cancer": cancer_files, "rtt": rtt_files}
+DISCOVER = {"ae": ae_files, "cancer": cancer_files, "rtt": rtt_files, "diag": lambda links: diag_files(links)}
 
 
 def discover(kind: str, months: int, log=print) -> list[DataFile]:
@@ -314,9 +319,11 @@ def parse_rtt_rows(rows: Iterable[dict]) -> tuple[str | None, dict[str, dict]]:
                                   "waiting": 0.0, "known": 0.0, "within18": 0.0,
                                   "over52": 0.0, "over65": 0.0, "over78": 0.0})
         a["waiting"] += _num(row.get("Total All"))
-        a["known"] += _num(row.get("Total"))
+        # Pathways with a known clock start = every weekly bin plus 104+ weeks.
+        # (The file's own "Total" column is blank in recent extracts.)
         for lo, hi, k in bins:
             v = _num(row.get(k))
+            a["known"] += v
             if hi <= 18:
                 a["within18"] += v
             if lo >= 52:
@@ -327,6 +334,7 @@ def parse_rtt_rows(rows: Iterable[dict]) -> tuple[str | None, dict[str, dict]]:
                 a["over78"] += v
         if over104:
             v = _num(row.get(over104))
+            a["known"] += v
             a["over52"] += v
             a["over65"] += v
             a["over78"] += v
@@ -371,6 +379,342 @@ def ae_england(rows: dict[str, dict]) -> dict:
 
 
 # --------------------------------------------------------------------------- #
+# Diagnostics (DM01): waiting list and 6-week waits per provider
+# --------------------------------------------------------------------------- #
+
+_DIAG_BIN = re.compile(r"^\s*(\d+)\s*(?:<\s*\d+\s*Weeks?|\+\s*Weeks?)\s*$", re.I)
+DIAG_TESTS = {
+    "MRI": "MRI", "CT": "CT", "NON_OBSTETRIC_ULTRASOUND": "Ultrasound",
+    "ECHOCARDIOGRAPHY": "Heart scan (echo)", "COLONOSCOPY": "Colonoscopy",
+    "GASTROSCOPY": "Gastroscopy", "AUDIOLOGY_ASSESSMENTS": "Hearing test",
+    "DEXA_SCAN": "Bone density (DEXA)", "CYSTOSCOPY": "Cystoscopy",
+    "FLEXI_SIGMOIDOSCOPY": "Flexible sigmoidoscopy", "SLEEP_STUDIES": "Sleep study",
+}
+
+
+def diag_files(links) -> list[DataFile]:
+    """'DM01-OCTOBER-2026-full-extract_HHJF49-1.zip' links on a financial-year page."""
+    best: dict[str, DataFile] = {}
+    for text, href in links:
+        h = href.lower().split("?")[0]
+        if not (h.endswith(".zip") and "full-extract" in h):
+            continue
+        month = month_from_text(text) or month_from_text(href.rsplit("/", 1)[-1].replace("-", " "))
+        if not month:
+            continue
+        url = href if href.startswith("http") else BASE + href
+        best.setdefault(month, DataFile(month, url, text))
+    return [best[m] for m in sorted(best, reverse=True)]
+
+
+def parse_diag_rows(rows: Iterable[dict]) -> tuple[str | None, dict[str, dict]]:
+    """DM01 full extract (provider x commissioner x test) -> totals per provider.
+    over6 = patients waiting 6 weeks or more (the '06 < 07 Weeks' column onwards)."""
+    agg: dict[str, dict] = {}
+    month = None
+    bins: list[tuple[int, str]] | None = None
+    for row in rows:
+        if bins is None:
+            bins = [(int(m.group(1)), k) for k in row if k and (m := _DIAG_BIN.match(k))]
+        code = (row.get("Provider Org Code") or "").strip()
+        if not code:
+            continue
+        test = (row.get("Diagnostic Tests") or "").strip().upper()
+        if month is None:
+            month = month_from_text((row.get("Period") or "").replace("DM01-", "").replace("-", " "))
+        a = agg.setdefault(code, {"name": (row.get("Provider Org Name") or "").strip(),
+                                  "waiting": 0.0, "over6": 0.0, "activity": 0.0, "tests": {}})
+        waiting = _num(row.get("Total WL"))
+        over6 = sum(_num(row.get(k)) for lo, k in bins if lo >= 6)
+        if test == "TOTAL":
+            a["waiting"] += waiting
+            a["over6"] += over6
+            a["activity"] += _num(row.get("Total Activity"))
+        elif test in DIAG_TESTS:
+            t = a["tests"].setdefault(DIAG_TESTS[test], [0.0, 0.0])
+            t[0] += waiting
+            t[1] += over6
+    out = {}
+    for code, a in agg.items():
+        out[code] = _diag_record(a)
+    if agg:
+        eng = {"name": "England", "waiting": 0.0, "over6": 0.0, "activity": 0.0, "tests": {}}
+        for a in agg.values():
+            for k in ("waiting", "over6", "activity"):
+                eng[k] += a[k]
+            for t, (w, o) in a["tests"].items():
+                e = eng["tests"].setdefault(t, [0.0, 0.0])
+                e[0] += w
+                e[1] += o
+        out["ENGLAND"] = _diag_record(eng)
+    return month, out
+
+
+def _diag_record(a: dict) -> dict:
+    tests = [{"test": t, "waiting": int(w), "over6": int(o), "pct6": _pct(o, w)}
+             for t, (w, o) in sorted(a["tests"].items(), key=lambda kv: -kv[1][0]) if w > 0]
+    return {"name": a["name"], "waiting": int(a["waiting"]), "over6": int(a["over6"]),
+            "pct6": _pct(a["over6"], a["waiting"]), "activity": int(a["activity"]), "tests": tests}
+
+
+def parse_diag_zip(data: bytes) -> tuple[str | None, dict[str, dict]]:
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        name = next(n for n in zf.namelist() if n.lower().endswith(".csv"))
+        with zf.open(name) as fh:
+            text = io.TextIOWrapper(fh, encoding="utf-8-sig", errors="replace", newline="")
+            return parse_diag_rows(csv.DictReader(text))
+
+
+# --------------------------------------------------------------------------- #
+# NHS Digital publications (workforce, GP practices)
+# --------------------------------------------------------------------------- #
+
+DIGITAL = "https://digital.nhs.uk"
+DIGITAL_SERIES = "/data-and-information/publications/statistical/"
+
+
+def digital_month_pages(series: str, hub_html: str) -> list[tuple[str, str]]:
+    """Month pages of an NHS Digital series, newest first: [(YYYY-MM, url)].
+    Future months are listed as empty placeholder pages, so callers try several."""
+    found: dict[str, str] = {}
+    for _, href in links_on(hub_html):
+        path = href.split("?")[0].split("#")[0].rstrip("/")
+        if f"{DIGITAL_SERIES}{series}/" not in path:
+            continue
+        month = month_from_text(path.rsplit("/", 1)[-1].replace("-", " "))
+        if month:
+            found.setdefault(month, path if path.startswith("http") else DIGITAL + path)
+    return sorted(found.items(), reverse=True)
+
+
+def find_digital_file(series: str, wanted: re.Pattern, log=print, tries: int = 8) -> tuple[str, str] | None:
+    """Newest (month, file url) in a series whose link text or href matches `wanted`."""
+    hub = fetch(DIGITAL + DIGITAL_SERIES + series).decode("utf-8", "replace")
+    pages = digital_month_pages(series, hub)
+    log(f"{series}: {len(pages)} month pages")
+    for month, page in pages[:tries]:
+        html = fetch(page).decode("utf-8", "replace")
+        for text, href in links_on(html):
+            if wanted.search(urllib.parse.unquote(href)) or wanted.search(text):
+                return month, href if href.startswith("http") else DIGITAL + href
+    log(f"{series}: no file matching {wanted.pattern}")
+    return None
+
+
+def _zip_csv(data: bytes, wanted: Callable[[str], bool]) -> Iterable[dict]:
+    zf = zipfile.ZipFile(io.BytesIO(data))
+    name = next(n for n in zf.namelist() if n.lower().endswith(".csv") and wanted(n))
+    fh = zf.open(name)
+    return csv.DictReader(io.TextIOWrapper(fh, encoding="utf-8-sig", errors="replace", newline=""))
+
+
+def _norm(s: str | None) -> str:
+    return " ".join((s or "").replace("&amp;", "&").lower().split())
+
+
+# Staff groups shown in the app, in display order.
+WORKFORCE_GROUPS = ["doctors", "nurses", "midwives", "ambulance", "stt", "support", "infrastructure"]
+_WF_STAFF_GROUP = {
+    "nurses & health visitors": "nurses", "midwives": "midwives", "ambulance staff": "ambulance",
+    "scientific, therapeutic & technical staff": "stt",
+}
+_WF_MAIN = {
+    "professionally qualified clinical staff": "clinical",
+    "support to clinical staff": "support",
+    "nhs infrastructure support": "infrastructure",
+}
+CLUSTER_KIND = {
+    "acute": "acute", "ambulance": "ambulance", "mental health": "mental",
+    "community provider trust": "community",
+}
+
+
+def parse_workforce_rows(rows: Iterable[dict], months: int = 13) -> dict[str, dict]:
+    """NHS HCHS workforce 'Core 1. Staff group ... org' CSV ->
+    {code: {"name", "cluster", "benchmarkGroup", "series": [{month, fte, headcount}],
+            "latest": {month, fte, headcount, groups: [{group, fte, headcount}]}}}.
+    Only organisations (and England) are kept; regions and ICS areas are skipped."""
+    raw: dict[str, dict[str, dict[str, list[float]]]] = {}
+    meta: dict[str, dict] = {}
+    for r in rows:
+        level = _norm(r.get("DATA_LEVEL"))
+        if level == "national":
+            code = "ENGLAND"
+        elif level == "organisation":
+            code = (r.get("ORG_CODE") or "").strip()
+        else:
+            continue
+        if not code:
+            continue
+        month = (r.get("DATA_MONTH") or "")[:7]
+        main, group = _norm(r.get("MAIN_STAFF_GROUP")), _norm(r.get("STAFF_GROUP_1"))
+        if main == "all staff groups" and group == "all staff groups":
+            key = "total"
+        elif group == "all staff groups":
+            key = _WF_MAIN.get(main)
+        elif group.startswith("hchs doctor"):
+            key = "doctors_all" if ("all grades" in group or group == "hchs doctors") else "doctors_grades"
+        else:
+            key = _WF_STAFF_GROUP.get(group)
+        if not key:
+            continue
+        cell = raw.setdefault(code, {}).setdefault(month, {}).setdefault(key, [0.0, 0.0])
+        cell[0] += _num(r.get("FTE"))
+        cell[1] += _num(r.get("HEADCOUNT"))
+        if code not in meta:
+            meta[code] = {"name": "England" if code == "ENGLAND" else (r.get("ORG_NAME") or "").strip(),
+                          "cluster": (r.get("CLUSTER_GROUP") or "").strip(),
+                          "benchmarkGroup": (r.get("BENCHMARK_GROUP") or "").strip()}
+    all_months = sorted({m for by_month in raw.values() for m in by_month})
+    keep = set(all_months[-months:])
+    latest_month = all_months[-1] if all_months else None
+    out: dict[str, dict] = {}
+    for code, by_month in raw.items():
+        series = [{"month": m, "fte": round(v["total"][0], 1), "headcount": int(v["total"][1])}
+                  for m, v in sorted(by_month.items()) if m in keep and "total" in v and v["total"][0] > 0]
+        if not series or series[-1]["month"] != latest_month:
+            continue                                   # closed or merged organisation
+        v = by_month[latest_month]
+        doctors = v.get("doctors_all") or v.get("doctors_grades")
+        groups = []
+        for g in WORKFORCE_GROUPS:
+            cell = doctors if g == "doctors" else v.get(g)
+            if cell and cell[0] > 0:
+                groups.append({"group": g, "fte": round(cell[0], 1), "headcount": int(cell[1])})
+        out[code] = {**meta[code], "series": series,
+                     "latest": {**series[-1], "groups": groups}}
+    return out
+
+
+GP_AGE_BANDS = ["0TO4", "5TO14", "15TO44", "45TO64", "65TO74", "75TO84", "85PLUS"]
+
+
+def parse_gp_workforce_rows(rows: Iterable[dict]) -> dict[str, dict]:
+    """GP workforce 'Practice Level - Detailed' CSV -> per practice patients and staff."""
+    out: dict[str, dict] = {}
+    for r in rows:
+        code = (r.get("PRAC_CODE") or "").strip()
+        if not code:
+            continue
+        n = lambda k: _num(r.get(k))  # noqa: E731
+        gp_fte = n("TOTAL_GP_FTE")
+        patients = n("TOTAL_PATIENTS")
+        out[code] = {
+            "name": (r.get("PRAC_NAME") or "").strip(),
+            "pcn": (r.get("PCN_NAME") or "").strip() or None,
+            "icb": (r.get("ICB_NAME") or "").strip() or None,
+            "patients": int(patients),
+            "male": int(n("TOTAL_MALE")), "female": int(n("TOTAL_FEMALE")),
+            "ages": [{"band": b, "patients": int(n(f"MALE_PATIENTS_{b}") + n(f"FEMALE_PATIENTS_{b}"))}
+                     for b in GP_AGE_BANDS],
+            "gpFte": round(gp_fte, 1), "gpHeadcount": int(n("TOTAL_GP_HC")),
+            "nurseFte": round(n("TOTAL_NURSES_FTE"), 1), "nurseHeadcount": int(n("TOTAL_NURSES_HC")),
+            "dpcFte": round(n("TOTAL_DPC_FTE"), 1), "dpcHeadcount": int(n("TOTAL_DPC_HC")),
+            "adminFte": round(n("TOTAL_ADMIN_FTE"), 1), "adminHeadcount": int(n("TOTAL_ADMIN_HC")),
+            "patientsPerGp": round(patients / gp_fte) if gp_fte >= 0.5 else None,
+            "gpDataComplete": _norm(r.get("GP_SOURCE")).startswith("fully provided"),
+        }
+    return out
+
+
+def parse_gp_patients_rows(rows: Iterable[dict]) -> dict[str, dict]:
+    """'Patients registered at a GP practice' totals CSV -> {code: {patients, postcode, month}}."""
+    out = {}
+    for r in rows:
+        if (r.get("TYPE") or "").strip() != "GP" or (r.get("SEX") or "").strip() != "ALL":
+            continue
+        code = (r.get("CODE") or "").strip()
+        out[code] = {"patients": int(_num(r.get("NUMBER_OF_PATIENTS"))),
+                     "postcode": (r.get("POSTCODE") or "").strip() or None,
+                     "month": (r.get("EXTRACT_DATE") or "")[:7]}
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Map places: hospital sites, trust headquarters, GP practices, pharmacies
+# --------------------------------------------------------------------------- #
+
+ODS_REPORT = "https://www.odsdatasearchandexport.nhs.uk/api/getReport?report="
+
+
+def parse_ods_report(text: str) -> list[dict]:
+    """ODS 'epraccur'-style CSV (no header): code, name, ..., postcode (col 10), close date (col 12)."""
+    out = []
+    for row in csv.reader(io.StringIO(text)):
+        if len(row) < 12 or row[11].strip():          # closed
+            continue
+        if len(row) > 12 and row[12].strip().upper() not in ("", "ACTIVE", "A"):
+            continue
+        out.append({"code": row[0].strip(), "name": row[1].strip(), "postcode": row[9].strip()})
+    return out
+
+
+def trust_kind(code: str, name: str, cluster: str | None, has_sites: bool) -> str:
+    kind = CLUSTER_KIND.get(_norm(cluster))
+    if kind:
+        return kind
+    n = name.upper()
+    if "AMBULANCE" in n:
+        return "ambulance"
+    if "MENTAL HEALTH" in n or "PARTNERSHIP" in n or "PSYCHIATR" in n:
+        return "mental"
+    if "COMMUNITY" in n:
+        return "community"
+    return "acute" if has_sites else "trust"
+
+
+def build_places(sites: list[dict], orgs: dict[str, dict], gp_postcodes: dict[str, str],
+                 log=print) -> list[list]:
+    """Compact rows [code, name, kind, lat, lon, parent] for the app's map."""
+    places: list[list] = [[s["code"], s["name"], "hospital", s["lat"], s["lon"], s["trust"]] for s in sites]
+    seen = {p[0] for p in places}
+    with_sites = {s["trust"] for s in sites}
+    pending: list[tuple[str, str, str, str, str]] = []   # code, name, kind, postcode, parent
+
+    try:
+        trusts = parse_ods_report(fetch(ODS_REPORT + "etr").decode("utf-8-sig", "replace"))
+        log(f"Places: {len(trusts)} NHS trusts")
+    except Exception as exc:  # noqa: BLE001
+        trusts = []
+        log(f"Places: trust list skipped ({exc})")
+    for t in trusts:
+        if not TRUST_CODE.match(t["code"]):
+            continue
+        o = orgs.get(t["code"], {})
+        kind = trust_kind(t["code"], t["name"], o.get("orgType"), t["code"] in with_sites)
+        if kind == "acute" and t["code"] in with_sites:
+            continue                                       # its hospitals are already on the map
+        pending.append((t["code"], t["name"], kind, t["postcode"], ""))
+
+    for code, pc in gp_postcodes.items():
+        name = (orgs.get(code) or {}).get("name") or code
+        pending.append((code, name, "gp", pc, ""))
+
+    try:
+        pharmacies = parse_ods_report(fetch(ODS_REPORT + "edispensary").decode("utf-8-sig", "replace"))
+        log(f"Places: {len(pharmacies)} pharmacies")
+    except Exception as exc:  # noqa: BLE001
+        pharmacies = []
+        log(f"Places: pharmacies skipped ({exc})")
+    for ph in pharmacies:
+        if ph["code"].startswith("F"):                     # community pharmacy contractors
+            pending.append((ph["code"], ph["name"], "pharmacy", ph["postcode"], ""))
+
+    where = geocode([p[3] for p in pending])
+    for code, name, kind, pc, parent in pending:
+        if code in seen or pc not in where:
+            continue
+        seen.add(code)
+        lat, lon = where[pc]
+        places.append([code, name, kind, lat, lon, parent])
+    counts: dict[str, int] = {}
+    for p in places:
+        counts[p[2]] = counts.get(p[2], 0) + 1
+    log(f"Places: {len(places)} on the map {counts}")
+    return sorted(places, key=lambda p: p[0])
+
+
+# --------------------------------------------------------------------------- #
 # Benchmarks: every NHS trust's latest value for each headline metric
 # --------------------------------------------------------------------------- #
 
@@ -393,6 +737,7 @@ BENCHMARKS = {
     "cancer_fds": ("cancer", lambda m: (m.get("fds") or {}).get("pct"), lambda m: (m.get("fds") or {}).get("total", 0) >= 20, True),
     "cancer_d62": ("cancer", lambda m: (m.get("d62") or {}).get("pct"), lambda m: (m.get("d62") or {}).get("total", 0) >= 20, True),
     "cancer_d31": ("cancer", lambda m: (m.get("d31") or {}).get("pct"), lambda m: (m.get("d31") or {}).get("total", 0) >= 20, True),
+    "diag_pct6": ("diag", lambda m: m.get("pct6"), lambda m: m.get("waiting", 0) >= 500, False),
 }
 
 
@@ -415,9 +760,25 @@ def build_benchmarks(orgs: dict[str, dict]) -> dict:
                 rows.append({"code": code, "name": o["name"], "value": v})
         rows.sort(key=lambda r: r["value"], reverse=higher_better)   # best first
         eng = next((m for m in (orgs.get("ENGLAND") or {}).get(coll, []) if m["month"] == latest), None)
-        out[key] = {"month": latest, "higherIsBetter": higher_better,
+        out[key] = {"month": latest, "higherIsBetter": higher_better, "peers": "NHS trusts",
                     "england": value(eng) if eng else None, "values": rows}
+    out.update(build_gp_benchmarks(orgs))
     return out
+
+
+def build_gp_benchmarks(orgs: dict[str, dict]) -> dict:
+    """Patients per full-time GP, across practices whose GP data was fully provided."""
+    gps = [(c, o) for c, o in orgs.items() if o.get("gp")]
+    if not gps:
+        return {}
+    rows = [{"code": c, "name": o["name"], "value": o["gp"]["patientsPerGp"]} for c, o in gps
+            if o["gp"].get("patientsPerGp") and o["gp"].get("gpDataComplete") and o["gp"]["patients"] >= 1000]
+    rows.sort(key=lambda r: r["value"])
+    patients = sum(o["gp"]["patients"] for _, o in gps)
+    fte = sum(o["gp"]["gpFte"] for _, o in gps)
+    return {"gp_patients_per_gp": {"month": max(o["gp"]["month"] for _, o in gps), "higherIsBetter": False,
+                                   "peers": "GP practices", "england": round(patients / fte) if fte else None,
+                                   "values": rows}}
 
 
 # --------------------------------------------------------------------------- #
@@ -504,7 +865,7 @@ def build(months: int, out_dir: Path, log=print) -> None:
     sources: dict[str, dict] = {}
 
     def series(code: str, name: str) -> dict:
-        o = orgs.setdefault(code, {"code": code, "name": name, "ae": [], "cancer": [], "rtt": []})
+        o = orgs.setdefault(code, {"code": code, "name": name, "ae": [], "cancer": [], "rtt": [], "diag": []})
         if name and (not o["name"] or code == "ENGLAND"):
             o["name"] = name
         return o
@@ -544,6 +905,83 @@ def build(months: int, out_dir: Path, log=print) -> None:
     if rt:
         sources["rtt"] = {"latest": rt[0].month, "url": rt[0].url}
 
+    # The newer sources below are optional: if one fails, the rest still publish.
+    # Diagnostics (DM01)
+    try:
+        dg = discover("diag", months, log)
+        log(f"Diagnostics: {len(dg)} months")
+        latest_tests = None
+        for f in dg:
+            month, rows = parse_diag_zip(fetch(f.url))
+            month = month or f.month
+            for code, r in rows.items():
+                tests = r.pop("tests")
+                o = series(code, r.pop("name"))
+                o["diag"].append({"month": month, **r})
+                if f is dg[0]:
+                    o["diagTests"] = tests
+        if dg:
+            sources["diag"] = {"latest": dg[0].month, "url": dg[0].url}
+    except Exception as exc:  # noqa: BLE001
+        log(f"Diagnostics: skipped ({exc})")
+
+    # Trust workforce (NHS Digital, monthly)
+    try:
+        found = find_digital_file("nhs-workforce-statistics",
+                                  re.compile(r"Trusts and core organisations\s*-\s*CSV data files", re.I), log)
+        if found:
+            _, url = found
+            wf = parse_workforce_rows(_zip_csv(fetch(url), lambda n: "core 1." in n.lower()), months)
+            kept = 0
+            for code, w in wf.items():
+                if code != "ENGLAND" and not TRUST_CODE.match(code):
+                    continue
+                o = series(code, w["name"].upper() if code != "ENGLAND" else "England")
+                o["workforce"] = w["series"]
+                o["workforceLatest"] = w["latest"]
+                if w["cluster"] and w["cluster"].upper() != "N/A":
+                    o["orgType"] = w["cluster"]
+                    o["benchmarkGroup"] = w["benchmarkGroup"]
+                kept += 1
+            latest = max((w["latest"]["month"] for w in wf.values()), default=None)
+            log(f"Workforce: {kept} organisations, latest {latest}")
+            if latest:
+                sources["workforce"] = {"latest": latest, "url": url}
+    except Exception as exc:  # noqa: BLE001
+        log(f"Workforce: skipped ({exc})")
+
+    # GP practices: staff and patients (NHS Digital, monthly)
+    gp_postcodes: dict[str, str] = {}
+    try:
+        found = find_digital_file("general-and-personal-medical-services",
+                                  re.compile(r"GPWPracticeCSV.*\.zip", re.I), log)
+        patients: dict[str, dict] = {}
+        try:
+            pfound = find_digital_file("patients-registered-at-a-gp-practice",
+                                       re.compile(r"gp-reg-pat-prac-all\.zip", re.I), log)
+            if pfound:
+                patients = parse_gp_patients_rows(_zip_csv(fetch(pfound[1]), lambda n: "prac-all" in n.lower()))
+                pm = max((v["month"] for v in patients.values()), default=None)
+                if pm:
+                    sources["gpPatients"] = {"latest": pm, "url": pfound[1]}
+        except Exception as exc:  # noqa: BLE001
+            log(f"GP patients: skipped ({exc})")
+        if found:
+            month, url = found
+            gpw = parse_gp_workforce_rows(_zip_csv(fetch(url), lambda n: "detailed" in n.lower()))
+            for code, g in gpw.items():
+                name = g.pop("name")
+                p = patients.get(code)
+                if p:
+                    g["patientsLatest"], g["patientsMonth"] = p["patients"], p["month"]
+                    if p["postcode"]:
+                        gp_postcodes[code] = p["postcode"]
+                series(code, name)["gp"] = {"month": month, **g}
+            log(f"GP practices: {len(gpw)} ({len(gp_postcodes)} with postcodes)")
+            sources["gp"] = {"latest": month, "url": url}
+    except Exception as exc:  # noqa: BLE001
+        log(f"GP practices: skipped ({exc})")
+
     if not orgs:
         raise SystemExit("No NHS England data files were found, so nothing was written. "
                          "See the lines above for what each statistics page returned.")
@@ -552,20 +990,33 @@ def build(months: int, out_dir: Path, log=print) -> None:
     index = []
     blobs: dict[str, str] = {}
     for code, o in orgs.items():
-        for k in ("ae", "cancer", "rtt"):
+        for k in ("ae", "cancer", "rtt", "diag"):
             o[k].sort(key=lambda x: x["month"])
         blobs[code] = json.dumps(o, separators=(",", ":"), sort_keys=True)
         index.append({"code": code, "name": o["name"],
-                      "has": [k for k in ("ae", "cancer", "rtt") if o[k]]})
+                      "has": [k for k in ("ae", "cancer", "rtt", "diag", "workforce", "gp") if o.get(k)]})
     index.sort(key=lambda x: x["name"])
 
     # Hospital locations change rarely; a failure here keeps the previous file.
+    site_list: list[dict] = []
     try:
         site_list = build_sites(orgs, log)
         if site_list:
             (out_dir / "sites.json").write_text(json.dumps(site_list, separators=(",", ":")))
     except Exception as exc:  # noqa: BLE001
         log(f"Sites: skipped ({exc})")
+    if not site_list and (out_dir / "sites.json").exists():
+        site_list = json.loads((out_dir / "sites.json").read_text())
+
+    # Everything for the map, in one compact file.
+    try:
+        places = build_places(site_list, orgs, gp_postcodes, log)
+        if places:
+            (out_dir / "places.json").write_text(json.dumps(
+                {"columns": ["code", "name", "kind", "lat", "lon", "parent"], "places": places},
+                separators=(",", ":")))
+    except Exception as exc:  # noqa: BLE001
+        log(f"Places: skipped ({exc})")
 
     # Keep the old timestamp when nothing changed, so scheduled runs don't commit noise.
     digest = hashlib.sha256("".join(blobs[c] for c in sorted(blobs)).encode()).hexdigest()[:16]

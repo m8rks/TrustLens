@@ -24,6 +24,14 @@ enum Metric: String, CaseIterable {
     case cancerFDS = "cancer_fds"
     case cancer62 = "cancer_d62"
     case cancer31 = "cancer_d31"
+    case diagPct6 = "diag_pct6"
+    case diagWaiting = "diag_waiting"
+    case diagOver6 = "diag_over6"
+    case diagActivity = "diag_activity"
+    case wfHeadcount = "wf_headcount"
+    case wfFte = "wf_fte"
+    case gpPatients = "gp_patients"
+    case gpPatientsPerGp = "gp_patients_per_gp"
 
     func title(_ mode: TermMode) -> String {
         switch (self, mode) {
@@ -55,6 +63,22 @@ enum Metric: String, CaseIterable {
         case (.cancer62, .expert): "62-day referral to first treatment"
         case (.cancer31, .simple): "Treated within a month of agreeing treatment"
         case (.cancer31, .expert): "31-day decision to treat to treatment"
+        case (.diagPct6, .simple): "Waiting over 6 weeks for a test"
+        case (.diagPct6, .expert): "DM01: % waiting 6+ weeks"
+        case (.diagWaiting, .simple): "People waiting for a test"
+        case (.diagWaiting, .expert): "Diagnostic waiting list (DM01, 15 key tests)"
+        case (.diagOver6, .simple): "Waited over 6 weeks"
+        case (.diagOver6, .expert): "6+ week diagnostic waits"
+        case (.diagActivity, .simple): "Tests done this month"
+        case (.diagActivity, .expert): "Diagnostic activity (waiting list, planned, unscheduled)"
+        case (.wfHeadcount, .simple): "People working here"
+        case (.wfHeadcount, .expert): "Staff headcount"
+        case (.wfFte, .simple): "Full-time equivalent staff"
+        case (.wfFte, .expert): "Staff in post (FTE)"
+        case (.gpPatients, .simple): "Patients registered"
+        case (.gpPatients, .expert): "Registered list size"
+        case (.gpPatientsPerGp, .simple): "Patients for each full-time GP"
+        case (.gpPatientsPerGp, .expert): "Registered patients per GP FTE"
         }
     }
 
@@ -116,6 +140,38 @@ enum Metric: String, CaseIterable {
             "People who started cancer treatment within a month of agreeing a treatment plan with their doctor. The target is 94%."
         case (.cancer31, .expert):
             "31-day decision to treat to treatment, all stages (first and subsequent treatments). Target 94% by March 2027."
+        case (.diagPct6, .simple):
+            "Out of everyone waiting for a scan or test, such as an MRI, CT scan, ultrasound or endoscopy, the share who have waited 6 weeks or more. The NHS standard is that fewer than 1 in 100 people should wait this long."
+        case (.diagPct6, .expert):
+            "Patients on the DM01 waiting list for the 15 key diagnostic tests waiting 6 weeks or more from referral, as a % of the total waiting list, provider basis. Operational standard: under 1% waiting 6+ weeks."
+        case (.diagWaiting, .simple):
+            "How many people are waiting for one of 15 common scans and tests here."
+        case (.diagWaiting, .expert):
+            "Total DM01 waiting list at month end, summed across commissioners."
+        case (.diagOver6, .simple):
+            "People who have been waiting 6 weeks or more for a test."
+        case (.diagOver6, .expert):
+            "Waiting list patients at 6 weeks or more (6–7 week band onwards, including 13+)."
+        case (.diagActivity, .simple):
+            "How many of these scans and tests were carried out in the month."
+        case (.diagActivity, .expert):
+            "Total DM01 activity: waiting list, planned (surveillance) and unscheduled tests."
+        case (.wfHeadcount, .simple):
+            "The number of people employed by this organisation, counting part-time staff as one person each."
+        case (.wfHeadcount, .expert):
+            "Headcount of staff on the Electronic Staff Record (HCHS workforce), excluding bank and agency staff."
+        case (.wfFte, .simple):
+            "Staff numbers counted as full-time jobs, so two people working half-time count as one."
+        case (.wfFte, .expert):
+            "Full-time equivalent staff in post, NHS Digital HCHS workforce statistics. Excludes bank, agency and primary care staff."
+        case (.gpPatients, .simple):
+            "How many people are registered with this GP surgery."
+        case (.gpPatients, .expert):
+            "Registered patients (NHS Digital, Patients Registered at a GP Practice)."
+        case (.gpPatientsPerGp, .simple):
+            "The number of registered patients divided by the number of full-time GPs. A lower number usually means more GP time for each patient. It doesn\u{2019}t count nurses, pharmacists and other staff who also see patients."
+        case (.gpPatientsPerGp, .expert):
+            "Registered list size divided by fully qualified and trainee GP FTE, including locums, from the GP workforce practice-level file. Practices with estimated GP data or under 1,000 patients are left out of the ranking."
         }
     }
 
@@ -136,7 +192,8 @@ enum Metric: String, CaseIterable {
         switch self {
         case .aePct4h, .aeType1Pct4h, .rttPct18, .cancerFDS, .cancer62, .cancer31: true
         case .aeDTA12h, .aeDTA12hRate, .rttWaiting, .rttOver52, .rttOver65, .rttOver52Share: false
-        case .aeAttendances, .aeEmergencyAdmissions: nil
+        case .diagPct6, .diagOver6, .diagWaiting, .gpPatientsPerGp: false
+        case .aeAttendances, .aeEmergencyAdmissions, .diagActivity, .wfFte, .wfHeadcount, .gpPatients: nil
         }
     }
 
@@ -150,7 +207,7 @@ enum Metric: String, CaseIterable {
 
     var isPercent: Bool {
         switch self {
-        case .aePct4h, .aeType1Pct4h, .rttPct18, .rttOver52Share, .cancerFDS, .cancer62, .cancer31, .aeDTA12hRate: true
+        case .aePct4h, .aeType1Pct4h, .rttPct18, .rttOver52Share, .cancerFDS, .cancer62, .cancer31, .aeDTA12hRate, .diagPct6: true
         default: false
         }
     }
@@ -166,9 +223,9 @@ enum Metric: String, CaseIterable {
     }
 }
 
-/// The three NHS England collections shown on an organisation page.
+/// The groups of figures shown on an organisation page.
 enum CareArea {
-    case ae, rtt, cancer
+    case ae, rtt, cancer, diag, workforce, gpPatients, gpStaff
 
     func title(_ mode: TermMode) -> String {
         switch (self, mode) {
@@ -178,6 +235,14 @@ enum CareArea {
         case (.rtt, .expert): "Elective care: referral to treatment"
         case (.cancer, .simple): "Cancer care"
         case (.cancer, .expert): "Cancer waiting times"
+        case (.diag, .simple): "Scans and tests"
+        case (.diag, .expert): "Diagnostic waiting times (DM01)"
+        case (.workforce, .simple): "Staff"
+        case (.workforce, .expert): "Workforce (HCHS)"
+        case (.gpPatients, .simple): "Patients"
+        case (.gpPatients, .expert): "Registered population"
+        case (.gpStaff, .simple): "Doctors, nurses and other staff"
+        case (.gpStaff, .expert): "General practice workforce"
         }
     }
 
@@ -186,6 +251,32 @@ enum CareArea {
         case .ae: "cross.case.fill"
         case .rtt: "calendar.badge.clock"
         case .cancer: "stethoscope"
+        case .diag: "waveform.path.ecg.rectangle"
+        case .workforce: "person.3.fill"
+        case .gpPatients: "person.2.fill"
+        case .gpStaff: "person.badge.shield.checkmark.fill"
+        }
+    }
+}
+
+/// Staff group names in both wordings, keyed by the pipeline's group id.
+enum StaffGroup {
+    static func title(_ key: String, _ mode: TermMode) -> String {
+        switch (key, mode) {
+        case ("doctors", .simple): "Doctors"
+        case ("doctors", .expert): "HCHS doctors"
+        case ("nurses", .simple): "Nurses"
+        case ("nurses", .expert): "Nurses & health visitors"
+        case ("midwives", _): "Midwives"
+        case ("ambulance", .simple): "Paramedics and ambulance crews"
+        case ("ambulance", .expert): "Ambulance staff"
+        case ("stt", .simple): "Scientists and therapists"
+        case ("stt", .expert): "Scientific, therapeutic & technical"
+        case ("support", .simple): "Healthcare assistants and other clinical support"
+        case ("support", .expert): "Support to clinical staff"
+        case ("infrastructure", .simple): "Admin, estates and managers"
+        case ("infrastructure", .expert): "NHS infrastructure support"
+        default: key.capitalized
         }
     }
 }

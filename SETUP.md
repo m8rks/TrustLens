@@ -191,17 +191,6 @@ To avoid this, or to share the app with other people through TestFlight, you'd n
 
 ---
 
-## Monthly data refresh
-
-NHS England's website blocks GitHub's servers, so the data is rebuilt on your Mac instead.
-A background job runs at 12:00 on the 15th and 25th of each month (or when the Mac next wakes up),
-rebuilds the data and uploads it to GitHub if anything changed. It works from its own copy of the
-repo in `~/Library/Application Support/TrustLens/repo`, because macOS does not let background jobs
-read the Documents folder.
-
-- Log: `~/Library/Logs/TrustLens-data.log`
-- Run it by hand: `~/Documents/TrustLens-repo/scripts/refresh-data.sh` (works from either copy)
-
 ## Updating to a new version
 
 When I send you a new zip:

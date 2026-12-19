@@ -116,7 +116,7 @@ struct MetricCard: View {
 
             if benchmark != nil || trend.count > 1 {
                 Picker("Chart", selection: Binding(get: { current }, set: { choice = $0 })) {
-                    Text(mode == .simple ? "Other hospitals" : "Peer ranking").tag(ChartChoice.compare)
+                    Text(mode == .simple ? (benchmark?.peers == "GP practices" ? "Other practices" : "Other hospitals") : "Peer ranking").tag(ChartChoice.compare)
                     Text(mode == .simple ? "Over time" : "13-month trend").tag(ChartChoice.trend)
                 }
                 .pickerStyle(.segmented)
@@ -204,7 +204,7 @@ struct RankChart: View {
             Text(summary(rank: rank, count: values.count))
                 .font(.subheadline.weight(.semibold))
             Chart {
-                ForEach(Array(values.enumerated()), id: \.element.code) { item in
+                ForEach(plotted(values), id: \.element.code) { item in
                     BarMark(x: .value("Rank", item.offset + 1), y: .value("Value", item.element.value), width: .ratio(0.7))
                         .foregroundStyle(item.element.code == orgCode ? Theme.blue
                                          : (item.offset + 1 == selected ? Theme.aqua : Theme.peer))
@@ -243,7 +243,7 @@ struct RankChart: View {
                 }
             }
             .frame(height: 170)
-            .accessibilityLabel("\(values.count) trusts ranked from best to worst")
+            .accessibilityLabel("\(values.count) \(peers) ranked from best to worst")
 
             if let shown {
                 HStack {
@@ -261,9 +261,21 @@ struct RankChart: View {
         }
     }
 
+    private var peers: String { benchmark.peers ?? "NHS trusts" }
+
+    /// Thousands of GP practices are too many bars to draw: keep an even sample plus this organisation.
+    private func plotted(_ values: [Benchmark.Entry]) -> [(offset: Int, element: Benchmark.Entry)] {
+        let step = max(1, values.count / 300)
+        return values.enumerated()
+            .filter { $0.offset % step == 0 || $0.element.code == orgCode }
+            .map { (offset: $0.offset, element: $0.element) }
+    }
+
     private var footnote: String {
         let direction = benchmark.higherIsBetter ? "highest" : "lowest"
-        return "Each bar is one NHS trust in \(MonthFormat.label(benchmark.month)), ranked with the \(direction) value as best. Touch the chart to see which trust is which."
+        let one = peers == "GP practices" ? "GP practice" : "NHS trust"
+        let sampled = benchmark.values.count > 300 ? " Only some bars are drawn, but the ranking uses all \(benchmark.values.count)." : ""
+        return "Each bar is one \(one) in \(MonthFormat.label(benchmark.month)), ranked with the \(direction) value as best. Touch the chart to see which is which.\(sampled)"
     }
 
     private func summary(rank: Int?, count: Int) -> String {
@@ -277,9 +289,9 @@ struct RankChart: View {
         switch mode {
         case .simple:
             let better = Int((Double(count - rank) / Double(max(count - 1, 1)) * 100).rounded())
-            return "\(ordinal(rank)) of \(count) hospital trusts: better than \(better)% of them"
+            return "\(ordinal(rank)) of \(count) \(peers == "NHS trusts" ? "hospital trusts" : peers): better than \(better)% of them"
         case .expert:
-            return "Ranked \(ordinal(rank)) of \(count) trusts (\(band))"
+            return "Ranked \(ordinal(rank)) of \(count) \(peers) (\(band))"
         }
     }
 }

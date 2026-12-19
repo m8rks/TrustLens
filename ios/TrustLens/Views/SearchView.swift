@@ -81,6 +81,7 @@ struct SearchView: View {
         .navigationTitle("TrustLens")
         .scrollDismissesKeyboard(.interactively)
         .navigationDestination(for: OrgSummary.self) { OrgDetailView(summary: $0) }
+        .navigationDestination(for: LocationRef.self) { LocationView(ref: $0) }
         .task(id: "\(query)|\(kind.rawValue)|\(store.sites.count)") { await search(debounce: true) }
     }
 
@@ -213,34 +214,44 @@ struct SearchView: View {
 
 // MARK: - Rows
 
-/// A hospital site; opens the trust that runs it.
+/// A hospital (opens its "services here" page) or, for a trust that runs no hospital, its headquarters.
 struct SiteRow: View {
     let site: NearbySite
 
     var body: some View {
-        NavigationLink(value: OrgSummary(name: site.trustName, orgId: site.site.trust,
-                                         postCode: nil, primaryRoleDescription: "NHS TRUST")) {
-            Card(padding: 14) {
-                HStack(spacing: 12) {
-                    Image(systemName: "building.2.crop.circle.fill")
-                        .font(.title)
-                        .foregroundStyle(Theme.blue)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(site.site.name.orgDisplayName).font(.headline).foregroundStyle(.primary)
-                        Text(site.trustName.orgDisplayName).font(.subheadline).foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                    Spacer()
-                    if site.miles >= 0 {
-                        Text(site.miles < 10 ? String(format: "%.1f mi", site.miles) : String(format: "%.0f mi", site.miles))
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(Theme.aqua)
-                    }
-                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
-                }
+        Group {
+            if site.site.headquarters == true {
+                NavigationLink(value: OrgSummary(name: site.trustName, orgId: site.site.trust,
+                                                 postCode: nil, primaryRoleDescription: "NHS TRUST")) { row }
+            } else {
+                NavigationLink(value: LocationRef(code: site.site.code, name: site.site.name)) { row }
             }
         }
         .buttonStyle(.plain)
+    }
+
+    private var row: some View {
+        Card(padding: 14) {
+            HStack(spacing: 12) {
+                PlacePin(kind: site.site.ae == true ? .ae : (site.site.headquarters == true ? .trust : .hospital), selected: false)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(site.site.name.orgDisplayName).font(.headline).foregroundStyle(.primary)
+                    Text((site.site.headquarters == true ? "Headquarters of " : "Run by ") + site.trustName.orgDisplayName)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    if site.site.ae == true {
+                        Text("Has an A&E").font(.caption.weight(.semibold)).foregroundStyle(PlaceKind.ae.color)
+                    }
+                }
+                Spacer()
+                if site.miles >= 0 {
+                    Text(site.miles < 10 ? String(format: "%.1f mi", site.miles) : String(format: "%.0f mi", site.miles))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Theme.aqua)
+                }
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+            }
+        }
     }
 }
 

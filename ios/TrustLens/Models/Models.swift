@@ -112,9 +112,13 @@ struct OrgPerformance: Codable {
     let orgType: String?
     let benchmarkGroup: String?
     let gp: GPStats?
+    let cqc: CQCRating?
+    let sites: [OrgSite]
+    let contact: Contact?
 
     enum CodingKeys: String, CodingKey {
         case code, name, ae, cancer, rtt, diag, diagTests, workforce, workforceLatest, orgType, benchmarkGroup, gp
+        case cqc, sites, contact
     }
 
     /// Every collection is optional in the file, so older data and GP practices both decode.
@@ -132,9 +136,70 @@ struct OrgPerformance: Codable {
         orgType = try c.decodeIfPresent(String.self, forKey: .orgType)
         benchmarkGroup = try c.decodeIfPresent(String.self, forKey: .benchmarkGroup)
         gp = try c.decodeIfPresent(GPStats.self, forKey: .gp)
+        cqc = try c.decodeIfPresent(CQCRating.self, forKey: .cqc)
+        sites = try c.decodeIfPresent([OrgSite].self, forKey: .sites) ?? []
+        contact = try c.decodeIfPresent(Contact.self, forKey: .contact)
     }
 
     var hasHospitalFigures: Bool { !ae.isEmpty || !rtt.isEmpty || !cancer.isEmpty || !diag.isEmpty }
+}
+
+/// A hospital run by a trust (data/orgs/<trust>.json "sites").
+struct OrgSite: Codable, Identifiable, Hashable {
+    let code: String
+    let name: String
+    let ae: Bool
+    var id: String { code }
+}
+
+struct Contact: Codable {
+    let phone: String?
+    let website: String?
+}
+
+/// Care Quality Commission rating (latest published).
+struct CQCRating: Codable {
+    let rating: String
+    let date: String?
+    let url: String?
+    let domains: [Domain]
+    let services: [Service]
+
+    struct Domain: Codable, Identifiable { let domain: String; let rating: String; var id: String { domain } }
+    struct Service: Codable, Identifiable { let service: String; let rating: String; let date: String?; var id: String { service } }
+}
+
+/// data/locations/<code>.json: what is provided at a hospital or care home, and by whom.
+struct LocationDetail: Codable {
+    let code: String
+    let kind: String
+    let name: String
+    let trust: String?
+    let trustName: String?
+    let postcode: String?
+    let address: String?
+    let phone: String?
+    let website: String?
+    let serviceTypes: [String]
+    let specialisms: [String]
+    let cqc: CQCRating?
+    let here: [Provider]
+
+    struct Provider: Codable, Identifiable {
+        let name: String?
+        let provider: String
+        let trust: String?
+        let cqcId: String?
+        let serviceTypes: [String]
+        let specialisms: [String]
+        let phone: String?
+        let website: String?
+        let rating: String?
+        var id: String { (cqcId ?? "") + provider + (name ?? "") }
+    }
+
+    var hasAE: Bool { kind == "ae" }
+    var isCareHome: Bool { kind == "carehome" }
 }
 
 /// Diagnostic tests (DM01): waiting list and waits of 6 weeks or more.
@@ -265,6 +330,10 @@ struct HospitalSite: Codable, Identifiable, Hashable {
     let postcode: String?
     let lat: Double
     let lon: Double
+    /// Has an A&E (emergency department).
+    let ae: Bool?
+    /// Not a hospital: the headquarters of a trust that runs none.
+    let headquarters: Bool?
     var id: String { code }
 }
 
@@ -426,12 +495,20 @@ struct AreaIndicator: Identifiable {
 
 /// What kind of organisation a map pin is.
 enum PlaceKind: String, CaseIterable, Identifiable, Codable {
-    case hospital, gp, pharmacy, mental, community, ambulance, acute, trust
+    case ae, hospital, gp, pharmacy, carehome, mental, community, ambulance, acute, trust
     var id: String { rawValue }
+
+    /// Hospitals with an A&E are shown with an ambulance.
+    var emoji: String? { self == .ae ? "\u{1F691}" : nil }
+
+    /// Hospitals, A&E hospitals and care homes have a directory page of their own.
+    var hasLocationPage: Bool { self == .ae || self == .hospital || self == .carehome }
 
     func label(_ mode: TermMode) -> String {
         switch (self, mode) {
+        case (.ae, _): "A&E"
         case (.hospital, _): "Hospitals"
+        case (.carehome, _): "Care homes"
         case (.gp, .simple): "GP surgeries"
         case (.gp, .expert): "GP practices"
         case (.pharmacy, _): "Pharmacies"
@@ -448,7 +525,9 @@ enum PlaceKind: String, CaseIterable, Identifiable, Codable {
 
     func singular(_ mode: TermMode) -> String {
         switch (self, mode) {
+        case (.ae, _): "Hospital with A&E"
         case (.hospital, _): "Hospital"
+        case (.carehome, _): "Care home"
         case (.gp, .simple): "GP surgery"
         case (.gp, .expert): "GP practice"
         case (.pharmacy, _): "Pharmacy"
@@ -462,11 +541,13 @@ enum PlaceKind: String, CaseIterable, Identifiable, Codable {
 
     var systemImage: String {
         switch self {
+        case .ae: "cross.case.fill"
         case .hospital: "cross.fill"
+        case .carehome: "house.and.flag.fill"
         case .gp: "stethoscope"
         case .pharmacy: "pills.fill"
         case .mental: "brain.head.profile"
-        case .community: "house.fill"
+        case .community: "figure.2.and.child.holdinghands"
         case .ambulance: "light.beacon.max.fill"
         case .acute: "building.2.fill"
         case .trust: "building.columns.fill"
@@ -476,24 +557,25 @@ enum PlaceKind: String, CaseIterable, Identifiable, Codable {
     /// Fixed categorical colours (dataviz reference palette); the icon carries identity too.
     var color: Color {
         switch self {
+        case .ae: Color(light: 0xEC4647, dark: 0xEB6263)         // red
         case .hospital: Color(light: 0x257DE0, dark: 0x338CED)   // blue
         case .gp: Color(light: 0x00A888, dark: 0x00B894)         // aqua
         case .pharmacy: Color(light: 0x008A17, dark: 0x0AAC23)   // green
+        case .carehome: Color(light: 0xE24D8B, dark: 0xEE7FAC)   // magenta
         case .mental: Color(light: 0x6A4CE2, dark: 0x9887EF)     // violet
         case .community: Color(light: 0xF47230, dark: 0xE76624)  // orange
-        case .ambulance: Color(light: 0xEC4647, dark: 0xEB6263)  // red
-        case .acute: Color(light: 0x1B64BE, dark: 0x2370CD)      // deep blue
-        case .trust: Color(light: 0xE24D8B, dark: 0xEE7FAC)      // magenta
+        case .ambulance: Color(light: 0xD28E05, dark: 0xF2A600)  // yellow
+        case .acute, .trust: Color(light: 0x5B6675, dark: 0x8A94A3) // grey
         }
     }
 
     /// Bigger organisations win when there are too many pins to show.
     var priority: Int {
         switch self {
-        case .hospital: 0
+        case .ae, .hospital: 0
         case .ambulance, .mental, .community, .acute, .trust: 1
         case .gp: 2
-        case .pharmacy: 3
+        case .pharmacy, .carehome: 3
         }
     }
 
@@ -502,6 +584,7 @@ enum PlaceKind: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .gp: "GP PRACTICE"
         case .pharmacy: "PHARMACY"
+        case .carehome: "CARE HOME"
         default: "NHS TRUST"
         }
     }

@@ -220,25 +220,155 @@ class Benchmarks(unittest.TestCase):
         self.assertNotIn("rtt_pct18", b)
 
 
-class Sites(unittest.TestCase):
-    def test_select_sites(self):
-        rows = [  # real names from ODS (Dec 2026)
-            {"OrgId": "A0T6V", "Name": "FAIRFIELD GEN HOSPITAL", "Status": "Active", "PostCode": "BL9 7TD"},
-            {"OrgId": "A4C2G", "Name": "ROCHDALE INFIRMARY OPD", "Status": "Active", "PostCode": "OL12 0NB"},
-            {"OrgId": "D1N9M", "Name": "ROCHDALE INFIRMARY ELECTIVE SURGICAL HUB", "Status": "Active", "PostCode": "OL12 0NB"},
-            {"OrgId": "RM301", "Name": "ROCHDALE INFIRMARY", "Status": "Active", "PostCode": "OL12 0NB"},
-            {"OrgId": "A2A6Y", "Name": "INDUSTRIAL ZONE FORMER YARDLEY GREEN HOSPITAL", "Status": "Active", "PostCode": "B9 5PX"},
-            {"OrgId": "J1C6V", "Name": "QUEEN ELIZABETH HOSPITAL - COVID LOCAL VACCINATION SERVICE", "Status": "Active", "PostCode": "B15 2TH"},
-            {"OrgId": "E4K6T", "Name": "SPIRE PARKWAY HOSPITAL", "Status": "Active", "PostCode": "B91 2PP"},
-            {"OrgId": "RM399", "Name": "OLD HOSPITAL", "Status": "Inactive", "PostCode": "X1 1XX"},
-        ]
-        got = p.select_sites("RM3", rows, "M6 8HD", "NORTHERN CARE ALLIANCE")
-        self.assertEqual(sorted(s["code"] for s in got), ["A0T6V", "RM301"])
-        self.assertTrue(all(s["trust"] == "RM3" for s in got))
+CQC_DIRECTORY_CSV = """CQC care directory
+,
+This data was produced on 16 December 2026,
+,
+Name,Also known as,Address,Postcode,Phone number,Service's website (if available),Service types,Date of latest check,Specialisms/services,Provider name,Local authority,Region,Location URL,CQC Location ID (for office use only),CQC Provider ID (for office use only)
+Blackpool Victoria Hospital,,"Whinney Heys Road,Blackpool",FY3 8NR,1253655520,https://www.bfwh.nhs.uk,Hospital|Blood and transplant service|Diagnosis/screening,28/Aug/2026 - 00:00,Services for everyone,Blackpool Teaching Hospitals NHS Foundation Trust,Blackpool,North West,https://www.cqc.org.uk/location/RXL01,RXL01,RXL
+Blackpool Victoria Hospital,,"Whinney Heys Road,Blackpool",FY3 8NR,1253300000,,Doctors/GPs,,Services for everyone,Lancashire Teaching Hospitals NHS Foundation Trust,Blackpool,North West,https://www.cqc.org.uk/location/RXN08,RXN08,RXN
+Urgent Care Centre Blackpool,,"Blackpool Victoria Hospital,Whinney Heys Road",FY3 8NR,3001231144,,Doctors/GPs|Urgent care centres,10/Jul/2019,Services for everyone,FCMS (NW) Limited,Blackpool,North West,https://www.cqc.org.uk/location/1-351801300,1-351801300,1-199791135
+Sea View Care Home,,"1 Promenade,Blackpool",FY1 1AA,1253111111,www.seaview.example,Residential homes,01/Jan/2026,Dementia|Caring for adults over 65 yrs,Sea View Ltd,Blackpool,North West,https://www.cqc.org.uk/location/1-555,1-555,1-556
+"""
 
-    def test_falls_back_to_headquarters(self):
-        got = p.select_sites("RBB", [], "B1 1AA", "A TRUST")
-        self.assertEqual(got, [{"code": "RBB", "name": "A TRUST", "trust": "RBB", "postcode": "B1 1AA"}])
+BLACKPOOL_RECORDS = [   # ODS RE6 site records at FY3 8NR (Dec 2026), plus one elsewhere
+    {"code": "RXL01", "name": "BLACKPOOL VICTORIA HOSPITAL", "trust": "RXL", "postcode": "FY3 8NR"},
+    {"code": "O4I6D", "name": "A & E VICTORIA HOSPITAL", "trust": "RXL", "postcode": "FY3 8NR"},
+    {"code": "RXLA2", "name": "SURGICAL ADMISSIONS UNIT", "trust": "RXL", "postcode": "FY3 8NR"},
+    {"code": "R0A84", "name": "BLACKPOOL VICTORIA HOSPITAL", "trust": "R0A", "postcode": "FY3 8NR"},
+    {"code": "RW5GJ", "name": "BLACKPOOL VICTORIA HOSPITAL", "trust": "RW5", "postcode": "FY3 8NR"},
+    {"code": "RXN08", "name": "BLACKPOOL VICTORIA HOSPITAL", "trust": "RXN", "postcode": "FY3 8NR"},
+    {"code": "RXL07", "name": "CLIFTON HOSPITAL", "trust": "RXL", "postcode": "FY8 1PB"},
+    {"code": "R0A02", "name": "MANCHESTER ROYAL INFIRMARY", "trust": "R0A", "postcode": "M13 9WL"},
+]
+BLACKPOOL_HQ = {"RXL": "FY3 8NR", "R0A": "M13 9WL", "RW5": "PR5 6AW", "RXN": "PR2 9HT", "RYY": "ME1 1AA"}
+
+
+def tiny_ods(sheets: dict) -> bytes:
+    """A minimal OpenDocument spreadsheet: {sheet name: [rows of strings]}."""
+    t = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+    x = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+    from xml.sax.saxutils import escape
+    body = ""
+    for name, rows in sheets.items():
+        body += f'<table:table table:name="{name}">'
+        for row in rows:
+            body += "<table:table-row>" + "".join(
+                f"<table:table-cell><text:p>{escape(v)}</text:p></table:table-cell>" for v in row)
+            body += '<table:table-cell table:number-columns-repeated="1000"/></table:table-row>'
+        body += "</table:table>"
+    xml = (f'<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+           f'xmlns:table="{t}" xmlns:text="{x}"><office:body><office:spreadsheet>{body}'
+           f"</office:spreadsheet></office:body></office:document-content>")
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as zf:
+        zf.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet")
+        zf.writestr("content.xml", xml)
+    return b.getvalue()
+
+
+LOC_HEADER = ["Location ID", "Location ODS Code", "Location Name", "Care Home?", "Location Type",
+              "Location Primary Inspection Category", "Location Street Address", "Location Address Line 2",
+              "Location City", "Location Post Code", "Location Local Authority", "Location Region",
+              "Location NHS Region", "Location ONSPD CCG Code", "Location ONSPD CCG", "Location Commissioning CCG Code",
+              "Location Commissioning CCG Name", "Service / Population Group", "Domain", "Latest Rating",
+              "Publication Date", "Report Type", "Inherited Rating (Y/N)", "URL", "Provider ID", "Provider Name",
+              "Brand ID", "Brand Name"]
+PROV_HEADER = ["Provider ID", "Provider ODS Code", "Provider Name", "Provider Type", "Provider Primary Inspection Category",
+               "Provider Street Address", "Provider Address Line 2", "Provider City", "Provider Post Code",
+               "Provider Local Authority", "Provider Region", "Provider NHS Region", "Service / Population Group",
+               "Domain", "Latest Rating", "Publication Date", "Report Type", "Inherited Rating (Y/N)", "URL",
+               "Brand ID", "Brand Name"]
+
+
+def loc_row(loc, ods, name, pc, group, domain, rating, date, prov="RXL"):
+    r = dict.fromkeys(LOC_HEADER, "")
+    r.update({"Location ID": loc, "Location ODS Code": ods, "Location Name": name, "Location Post Code": pc,
+              "Service / Population Group": group, "Domain": domain, "Latest Rating": rating,
+              "Publication Date": date, "URL": f"https://www.cqc.org.uk/location/{loc}", "Provider ID": prov})
+    return [r[h] for h in LOC_HEADER]
+
+
+def prov_row(prov, ods, name, group, domain, rating, date):
+    r = dict.fromkeys(PROV_HEADER, "")
+    r.update({"Provider ID": prov, "Provider ODS Code": ods, "Provider Name": name, "Service / Population Group": group,
+              "Domain": domain, "Latest Rating": rating, "Publication Date": date})
+    return [r[h] for h in PROV_HEADER]
+
+
+RATINGS_ODS = tiny_ods({
+    "README": [["About this file"]],
+    "Locations": [LOC_HEADER,
+                  loc_row("RXL01", "RXL01", "Blackpool Victoria Hospital", "FY3 8NR", "Overall", "Overall", "Requires improvement", "28/08/2026"),
+                  loc_row("RXL01", "RXL01", "Blackpool Victoria Hospital", "FY3 8NR", "Overall", "Responsive", "Inadequate", "28/08/2026"),
+                  loc_row("RXL01", "RXL01", "Blackpool Victoria Hospital", "FY3 8NR", "Urgent and emergency services", "Overall", "Requires improvement", "28/08/2026"),
+                  loc_row("RXL01", "RXL01", "Blackpool Victoria Hospital", "FY3 8NR", "Medical care", "Overall", "Good", "29/06/2026"),
+                  loc_row("1-901", "A81002", "Queens Park Medical Centre", "TS18 2AW", "Overall", "Overall", "Good", "01/02/2025", prov="1-902"),
+                  loc_row("1-555", "", "Sea View Care Home", "FY1 1AA", "Overall", "Overall", "Outstanding", "05/05/2025", prov="1-556")],
+    "Providers": [PROV_HEADER,
+                  prov_row("RXL", "RXL", "Blackpool Teaching Hospitals NHS Foundation Trust", "Overall", "Overall", "Requires improvement", "19/01/2022"),
+                  prov_row("RXL", "RXL", "Blackpool Teaching Hospitals NHS Foundation Trust", "Overall", "Safe", "Requires improvement", "19/01/2022")],
+})
+
+CQC_PAGE_HTML = """<a href="/system/files/2026-12/16_December_2026_CQC_directory.csv">CQC care directory - csv</a>
+<a href="/system/files/2026-12/16_December_2026_CQC_directory.zip">CQC care directory - zip</a>
+<a href="https://www.cqc.org.uk/system/files/2026-12/01_December_2026_Latest_ratings.ods">Care directory with ratings</a>"""
+
+
+class Sites(unittest.TestCase):
+    def test_blackpool_victoria_is_one_hospital_run_by_blackpool(self):
+        cqc_dir = p.parse_cqc_directory(CQC_DIRECTORY_CSV)
+        got = p.group_sites(BLACKPOOL_RECORDS, BLACKPOOL_HQ, {"RYY": "KENT COMMUNITY"}, cqc_dir, {}, ae_trusts={"RXL"})
+        bv = [s for s in got if s["postcode"] == "FY3 8NR"]
+        self.assertEqual(len(bv), 1)
+        self.assertEqual(bv[0]["trust"], "RXL")
+        self.assertEqual(bv[0]["code"], "RXL01")
+        self.assertEqual(bv[0]["name"], "BLACKPOOL VICTORIA HOSPITAL")
+        self.assertEqual(bv[0]["guests"], ["R0A", "RW5", "RXN"])
+        self.assertTrue(bv[0]["ae"])                                   # "A & E VICTORIA HOSPITAL" sub-site
+        clifton = next(s for s in got if s["code"] == "RXL07")
+        self.assertFalse(clifton["ae"])
+        hq = next(s for s in got if s["trust"] == "RYY")             # runs no hospital: headquarters only
+        self.assertTrue(hq["headquarters"])
+        self.assertIn("RW5", {s["trust"] for s in got})               # RW5 isn't a host: falls back to its HQ
+
+    def test_host_without_cqc_uses_hq_and_plain_name(self):
+        got = p.group_sites(BLACKPOOL_RECORDS, BLACKPOOL_HQ, {}, {}, {}, ae_trusts=set())
+        bv = next(s for s in got if s["postcode"] == "FY3 8NR")
+        self.assertEqual((bv["trust"], bv["code"]), ("RXL", "RXL01"))   # not "A & E VICTORIA HOSPITAL"
+        self.assertFalse(bv["ae"])                                       # no type 1 A&E data
+
+    def test_cqc_files(self):
+        d = p.parse_cqc_directory(CQC_DIRECTORY_CSV)
+        self.assertEqual(d["RXL01"]["phone"], "01253655520")
+        self.assertEqual(d["1-555"]["website"], "https://www.seaview.example")
+        self.assertEqual(d["RXL01"]["serviceTypes"][0], "Hospital")
+        locs, provs = p.parse_cqc_ratings(p.ods_rows(RATINGS_ODS, {"Locations", "Providers"}))
+        r = locs["RXL01"]
+        self.assertEqual((r["rating"], r["date"]), ("Requires improvement", "2026-08-28"))
+        self.assertEqual(r["domains"], {"Responsive": "Inadequate"})
+        self.assertEqual(r["services"]["Medical care"]["rating"], "Good")
+        self.assertEqual(provs["RXL"]["rating"], "Requires improvement")
+        self.assertEqual(p.cqc_links(CQC_PAGE_HTML)["ratings"],
+                         "https://www.cqc.org.uk/system/files/2026-12/01_December_2026_Latest_ratings.ods")
+
+    def test_location_files(self):
+        d = p.parse_cqc_directory(CQC_DIRECTORY_CSV)
+        locs, provs = p.parse_cqc_ratings(p.ods_rows(RATINGS_ODS, {"Locations", "Providers"}))
+        cqc = p.CQC(d, locs, provs)
+        sites = p.group_sites(BLACKPOOL_RECORDS, BLACKPOOL_HQ, {}, d, locs, ae_trusts={"RXL"})
+        files = p.location_files(sites, cqc, {"RXL": "BLACKPOOL TEACHING", "R0A": "MANCHESTER UNIVERSITY", "RW5": "L&SC"})
+        bv = files["RXL01"]
+        self.assertEqual(bv["kind"], "ae")
+        self.assertEqual(bv["phone"], "01253655520")
+        self.assertEqual(bv["cqc"]["rating"], "Requires improvement")
+        self.assertEqual([s["service"] for s in bv["cqc"]["services"]], ["Medical care", "Urgent and emergency services"])
+        providers = [h["provider"] for h in bv["here"]]
+        self.assertIn("FCMS (NW) Limited", providers)                  # independent provider at the same address
+        self.assertIn("Lancashire Teaching Hospitals NHS Foundation Trust", providers)
+        self.assertIn("MANCHESTER UNIVERSITY", providers)              # guest trust not in the CQC file
+        self.assertEqual(files["1-555"]["kind"], "carehome")
+        self.assertEqual(files["1-555"]["cqc"]["rating"], "Outstanding")
 
 
 class NewSources(unittest.TestCase):
@@ -316,7 +446,10 @@ class Build(unittest.TestCase):
                  "u-wf": zipped("Core 1. Staff group - England, NHSE region, ICS and org, Sep-26.csv", WORKFORCE_CSV),
                  "u-gpw": zipped("1 General Practice \u2013 November 2026 Practice Level - Detailed.csv", GPW_CSV),
                  "u-gpp": zipped("gp-reg-pat-prac-all.csv", GP_PATIENTS_CSV),
-                 p.ODS_REPORT + "etr": ODS_ETR.encode()}
+                 p.ODS_REPORT + "etr": ODS_ETR.encode(),
+                 p.CQC_PAGE: CQC_PAGE_HTML.encode(),
+                 "https://www.cqc.org.uk/system/files/2026-12/16_December_2026_CQC_directory.csv": CQC_DIRECTORY_CSV.encode(),
+                 "https://www.cqc.org.uk/system/files/2026-12/01_December_2026_Latest_ratings.ods": RATINGS_ODS}
         digital = {"nhs-workforce-statistics": ("2026-09", "u-wf"),
                    "general-and-personal-medical-services": ("2026-11", "u-gpw"),
                    "patients-registered-at-a-gp-practice": ("2026-12", "u-gpp")}
@@ -325,7 +458,9 @@ class Build(unittest.TestCase):
         p.geocode = lambda pcs: {pc: (51.5, -0.1) for pc in pcs}
         orig = (p.discover, p.fetch)
         orig_sites = p.build_sites
-        p.build_sites = lambda orgs, log=None: [{"code": "RRK02", "name": "QE", "trust": "RRK", "postcode": "B15 2GW", "lat": 52.45, "lon": -1.94}]
+        p.build_sites = lambda orgs, cqc=None, log=None: [
+            {"code": "RRK02", "name": "QE", "trust": "RRK", "postcode": "B15 2GW", "lat": 52.45, "lon": -1.94,
+             "ae": True, "guests": ["RJ1"], "siteCodes": ["RRK02"]}]
         p.discover = lambda kind, months, log=None: files[kind]
         p.fetch = lambda url: blobs[url]
         try:
@@ -360,10 +495,15 @@ class Build(unittest.TestCase):
                 self.assertEqual(bench["gp_patients_per_gp"]["peers"], "GP practices")
                 places = json.loads((out / "places.json").read_text())["places"]
                 kinds = {pl[0]: pl[2] for pl in places}
-                self.assertEqual(kinds, {"RRK02": "hospital", "RJ1": "acute", "RX9": "ambulance",
-                                         "A81001": "gp", "A81002": "gp"})
+                self.assertEqual(kinds, {"RRK02": "ae", "RJ1": "acute", "RX9": "ambulance",
+                                         "A81001": "gp", "A81002": "gp", "1-555": "carehome"})
+                self.assertEqual(rrk["sites"], [{"code": "RRK02", "name": "QE", "ae": True}])
+                self.assertEqual(gp["cqc"]["rating"], "Good")
+                loc = json.loads((out / "locations" / "RRK02.json").read_text())
+                self.assertEqual(loc["here"][0]["trust"], "RJ1")
+                self.assertTrue((out / "locations" / "1-555.json").exists())
                 index = json.loads((out / "index.json").read_text())
-                self.assertEqual(set(index["sources"]), {"ae", "cancer", "rtt", "diag", "workforce", "gp", "gpPatients"})
+                self.assertEqual(set(index["sources"]), {"ae", "cancer", "rtt", "diag", "workforce", "gp", "gpPatients", "cqc"})
                 idx1 = (out / "index.json").read_text()
                 p.build(13, out, log=lambda *_: None)   # unchanged data -> index untouched
                 self.assertEqual(idx1, (out / "index.json").read_text())

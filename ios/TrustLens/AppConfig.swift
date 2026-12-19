@@ -6,6 +6,12 @@ enum AppConfig {
     /// Change it here, or at runtime in Settings.
     static let defaultDataBaseURL = "https://raw.githubusercontent.com/m8rks/TrustLens/main/data/"
 
+    /// Where "Send feedback" emails go. Leave empty to hide the email button.
+    static let feedbackEmail = ""
+
+    /// Public page for feature requests and bug reports (GitHub issues). Needs a free GitHub account to post.
+    static let featureRequestURL = URL(string: "https://github.com/m8rks/TrustLens/issues/new")!
+
     static var dataBaseURL: URL {
         let stored = UserDefaults.standard.string(forKey: "dataBaseURL") ?? ""
         let raw = stored.isEmpty ? defaultDataBaseURL : stored

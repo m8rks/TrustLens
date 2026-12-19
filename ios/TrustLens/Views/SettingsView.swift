@@ -9,16 +9,24 @@ struct SettingsView: View {
 
     private static let collections: [(key: String, label: String)] =
         [("ae", "A&E"), ("rtt", "Waiting list (RTT)"), ("cancer", "Cancer"), ("diag", "Diagnostic tests"),
-         ("workforce", "Hospital staff"), ("gp", "GP practice staff"), ("gpPatients", "GP patients")]
+         ("workforce", "Hospital staff"), ("gp", "GP practice staff"), ("gpPatients", "GP patients"), ("cqc", "CQC ratings")]
 
     var body: some View {
         Form {
             Section {
+                NavigationLink {
+                    FeedbackView()
+                } label: {
+                    Label("Send feedback or request a feature", systemImage: "bubble.left.and.text.bubble.right.fill")
+                }
+            }
+
+            Section {
                 ModePicker()
             } header: {
-                Text("Wording")
+                Text("Simple or Expert")
             } footer: {
-                Text("Simple uses everyday language and explains each measure. Expert uses NHS and social care terms and technical definitions. You can also switch on any organisation page.")
+                Text("This only changes how things are shown, not the figures. Simple uses everyday words, plain-English explanations and a \u{201C}better or worse than England\u{201D} summary. Expert uses NHS and social care terms, technical definitions, and extra charts such as the national scale with the target marked.")
             }
 
             Section {
@@ -80,7 +88,7 @@ struct SettingsView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .navigationTitle("Settings")
+        .navigationTitle("More")
         .task { await check() }
     }
 

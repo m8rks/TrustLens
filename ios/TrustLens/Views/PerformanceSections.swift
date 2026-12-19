@@ -73,12 +73,12 @@ struct MetricCard: View {
     let trend: [TrendPoint]
     let benchmark: Benchmark?
 
-    @State private var choice: ChartChoice?
-    enum ChartChoice: Hashable { case compare, trend }
+    /// Charts stay closed until asked for, so a page reads as a list of results.
+    @State private var panel: Panel?
+    enum Panel: Hashable { case about, ranking, trend }
 
     var body: some View {
         let rank = benchmark?.rank(of: orgCode)
-        let current = choice ?? (benchmark?.values.isEmpty == false ? .compare : .trend)
 
         Card {
             HStack(alignment: .top) {
@@ -94,7 +94,7 @@ struct MetricCard: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(metric.format(value))
-                    .font(.system(size: 40, weight: .bold, design: .rounded))
+                    .font(.system(size: 38, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.blue)
                 if metric.isPer100 { Text("per 100").font(.subheadline).foregroundStyle(.secondary) }
                 Spacer()
@@ -105,35 +105,65 @@ struct MetricCard: View {
                     }
                 }
             }
-            Text(metric.description(mode))
-                .font(mode == .simple ? .subheadline : .footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if let verdict { Label(verdict.text, systemImage: verdict.icon).font(.subheadline.weight(.medium)).foregroundStyle(verdict.color) }
 
-            if metric.isPercent && !metric.isPer100, let value {
+            if mode == .expert, metric.isPercent && !metric.isPer100, let value {
                 NationalScale(value: value, england: england, target: metric.target)
             }
 
-            if benchmark != nil || trend.count > 1 {
-                Picker("Chart", selection: Binding(get: { current }, set: { choice = $0 })) {
-                    Text(mode == .simple ? (benchmark?.peers == "GP practices" ? "Other practices" : "Other hospitals") : "Peer ranking").tag(ChartChoice.compare)
-                    Text(mode == .simple ? "Over time" : "13-month trend").tag(ChartChoice.trend)
+            HStack(spacing: 8) {
+                panelButton(.about, mode == .simple ? "What is this?" : "Definition", "info.circle")
+                if let benchmark, !benchmark.values.isEmpty {
+                    panelButton(.ranking, mode == .simple ? "Compare" : "Ranking", "chart.bar.xaxis")
                 }
-                .pickerStyle(.segmented)
-                .padding(.top, 4)
-
-                switch current {
-                case .compare:
-                    if let benchmark, !benchmark.values.isEmpty {
-                        RankChart(metric: metric, orgCode: orgCode, benchmark: benchmark)
-                    } else {
-                        Text("A ranking isn\u{2019}t available for this measure yet.").font(.footnote).foregroundStyle(.secondary)
-                    }
-                case .trend:
-                    TrendChart(metric: metric, points: trend)
+                if trend.filter({ $0.series == thisSeries }).count > 1 {
+                    panelButton(.trend, mode == .simple ? "Over time" : "Trend", "chart.line.uptrend.xyaxis")
                 }
             }
+
+            switch panel {
+            case .about:
+                Text(metric.description(mode))
+                    .font(mode == .simple ? .subheadline : .footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+            case .ranking:
+                if let benchmark { RankChart(metric: metric, orgCode: orgCode, benchmark: benchmark).transition(.opacity) }
+            case .trend:
+                TrendChart(metric: metric, points: trend).transition(.opacity)
+            case nil:
+                EmptyView()
+            }
         }
+    }
+
+    private func panelButton(_ p: Panel, _ title: String, _ icon: String) -> some View {
+        let on = panel == p
+        return Button {
+            withAnimation(.snappy) { panel = on ? nil : p }
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(on ? AnyShapeStyle(Theme.blue) : AnyShapeStyle(Theme.paleBlue), in: Capsule())
+                .foregroundStyle(on ? Color.white : Theme.deepBlue)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityHint(on ? "Hides the details" : "Shows the details")
+    }
+
+    /// A plain-English comparison with England, using the metric's good direction.
+    private var verdict: (text: String, icon: String, color: Color)? {
+        guard let value, let england, let higher = metric.higherIsBetter, england != 0 else { return nil }
+        let diff = (value - england) / abs(england)
+        if abs(diff) < 0.02 {
+            return ("About the same as England", "equal.circle", .secondary)
+        }
+        let better = (diff > 0) == higher
+        return better ? ("Better than the England average", "hand.thumbsup.fill", Theme.good)
+                      : ("Worse than the England average", "hand.thumbsdown.fill", Theme.warning)
     }
 }
 

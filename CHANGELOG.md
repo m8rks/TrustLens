@@ -1,5 +1,31 @@
 # TrustLens changes
 
+## Version 4 (December 2026)
+
+**Fixes**
+- Each hospital now appears once, under the trust that runs it. Before, every trust that provides a service at a hospital (e.g. four at Blackpool Victoria) showed it as its own, and the host trust's entry could carry a department name such as "A & E Victoria Hospital". The host is chosen from the trust headquarters, the CQC "Hospital" registration, the <trust>01 site code and the number of site records.
+
+**New**
+- Hospital pages ("Services here"): what is provided at each site with CQC service ratings, phone, website, directions, the trust that runs it, and other trusts and companies providing services at the same address.
+- Hospitals with an A&E show a red ambulance on the map and in search results.
+- Care homes on the map, with their CQC rating, contacts and services.
+- CQC ratings (overall and the five key questions) for trusts, hospitals, GP practices and care homes.
+- Performance cards show the result, rank and a "better or worse than England" summary first; the definition, ranking and trend open from buttons.
+- First-launch screen with the Simple or Expert choice; changeable in More, which explains what it changes.
+- Feedback page: email (once an address is set in AppConfig.feedbackEmail) or public GitHub issues.
+- Settings tab renamed More.
+
+**Not possible with open data**
+- Opening hours: only available through the NHS website's Service Search API, which needs a registered API key.
+- Social media links: not published in any NHS dataset.
+- Google reviews: need a paid Google API key and Google's terms don't allow storing them.
+
+**Data files**
+- `sites.json` entries gain `ae`, `guests`, `siteCodes` and `headquarters`.
+- New `locations/<code>.json` for every hospital and care home.
+- `orgs/<code>.json` gains `cqc`, `sites` (trusts) and `contact` (GP practices).
+- `places.json` gains the kinds `ae` and `carehome`.
+
 ## Version 3 (December 2026)
 
 **Fixes**

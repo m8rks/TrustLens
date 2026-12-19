@@ -33,6 +33,8 @@ struct TrustLensApp: App {
 }
 
 struct RootView: View {
+    @AppStorage("onboarded") private var onboarded = false
+
     var body: some View {
         TabView {
             NavigationStack { SearchView() }
@@ -42,7 +44,10 @@ struct RootView: View {
             NavigationStack { AreaLookupView() }
                 .tabItem { Label("Local area", systemImage: "chart.bar.doc.horizontal") }
             NavigationStack { SettingsView() }
-                .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tabItem { Label("More", systemImage: "ellipsis.circle") }
+        }
+        .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { onboarded = !$0 })) {
+            OnboardingView { onboarded = true }
         }
     }
 }
@@ -69,7 +74,9 @@ final class DataStore {
             placesState = .loaded
         } else if !sites.isEmpty {
             // Older data without places.json: show hospital sites only.
-            places = sites.map { Place(code: $0.code, name: $0.name, kind: .hospital, lat: $0.lat, lon: $0.lon, parent: $0.trust) }
+            places = sites.filter { $0.headquarters != true }.map {
+                Place(code: $0.code, name: $0.name, kind: $0.ae == true ? .ae : .hospital, lat: $0.lat, lon: $0.lon, parent: $0.trust)
+            }
             placesState = .loaded
         } else {
             placesState = .failed
@@ -84,7 +91,7 @@ final class DataStore {
             names = Dictionary(idx.orgs.map { ($0.code, $0.name) }, uniquingKeysWith: { a, _ in a })
             error = nil
         } else {
-            error = "Couldn\u{2019}t reach the NHS data. Check the data address in Settings."
+            error = "Couldn\u{2019}t reach the NHS data. Check the data address in More."
         }
         self.sites = await sites ?? []
         self.benchmarks = await benchmarks ?? [:]

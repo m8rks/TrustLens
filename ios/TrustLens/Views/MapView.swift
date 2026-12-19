@@ -56,6 +56,9 @@ struct OrgMapView: View {
         .navigationDestination(for: OrgSummary.self) {
             OrgDetailView(summary: $0).toolbar(.visible, for: .navigationBar)
         }
+        .navigationDestination(for: LocationRef.self) {
+            LocationView(ref: $0).toolbar(.visible, for: .navigationBar)
+        }
         .task {
             await store.loadPlaces()
             refresh()
@@ -106,11 +109,10 @@ struct OrgMapView: View {
                         hiddenKindsRaw = h.map(\.rawValue).sorted().joined(separator: ",")
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: kind.systemImage)
-                                .font(.caption.bold())
-                                .foregroundStyle(.white)
-                                .frame(width: 22, height: 22)
-                                .background(on ? kind.color : Color.gray.opacity(0.5), in: Circle())
+                            PlacePin(kind: kind, selected: false)
+                                .scaleEffect(0.85)
+                                .saturation(on ? 1 : 0)
+                                .opacity(on ? 1 : 0.6)
                             Text(kind.label(mode)).font(.subheadline.weight(.medium))
                                 .foregroundStyle(on ? Color.primary : Color.secondary)
                         }
@@ -201,14 +203,26 @@ struct PlacePin: View {
     let selected: Bool
 
     var body: some View {
-        Image(systemName: kind.systemImage)
-            .font(.system(size: selected ? 15 : 11, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: selected ? 34 : 24, height: selected ? 34 : 24)
-            .background(kind.color, in: Circle())
-            .overlay(Circle().strokeBorder(.white, lineWidth: 2))
-            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-            .contentShape(Circle().inset(by: -8))
+        let size: CGFloat = selected ? 34 : (kind == .ae ? 28 : 24)
+        Group {
+            if let emoji = kind.emoji {
+                // A&E: a red ambulance on white, ringed in red, so it stands out.
+                Text(emoji)
+                    .font(.system(size: size * 0.55))
+                    .frame(width: size, height: size)
+                    .background(.white, in: Circle())
+                    .overlay(Circle().strokeBorder(kind.color, lineWidth: 2.5))
+            } else {
+                Image(systemName: kind.systemImage)
+                    .font(.system(size: selected ? 15 : 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: size, height: size)
+                    .background(kind.color, in: Circle())
+                    .overlay(Circle().strokeBorder(.white, lineWidth: 2))
+            }
+        }
+        .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+        .contentShape(Circle().inset(by: -8))
     }
 }
 
@@ -221,7 +235,7 @@ struct PlaceCard: View {
     let close: () -> Void
 
     private var target: OrgSummary {
-        if place.kind == .hospital, let trust = place.parent {
+        if place.kind == .hospital || place.kind == .ae, let trust = place.parent {
             return OrgSummary(name: store.trustName(trust), orgId: trust, postCode: nil, primaryRoleDescription: "NHS TRUST")
         }
         return OrgSummary(name: place.name, orgId: place.code, postCode: nil, primaryRoleDescription: place.kind.roleDescription)
@@ -242,9 +256,17 @@ struct PlaceCard: View {
                 .accessibilityLabel("Close")
             }
             HStack(spacing: 10) {
-                if place.kind != .pharmacy {
+                if place.kind.hasLocationPage {
+                    NavigationLink(value: LocationRef(code: place.code, name: place.name)) {
+                        Label(place.kind == .carehome ? "Details" : "Services here", systemImage: "list.bullet.rectangle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .background(Theme.heroGradient, in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                } else if place.kind != .pharmacy {
                     NavigationLink(value: target) {
-                        Label(place.kind == .hospital ? "Trust figures" : "See figures", systemImage: "chart.bar.fill")
+                        Label("See figures", systemImage: "chart.bar.fill")
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14).padding(.vertical, 9)
                             .background(Theme.heroGradient, in: Capsule())
@@ -268,7 +290,9 @@ struct PlaceCard: View {
 
     private var subtitle: String {
         var parts = [place.kind.singular(mode)]
-        if place.kind == .hospital, let trust = place.parent { parts.append("Run by \(store.trustName(trust).orgDisplayName)") }
+        if place.kind == .hospital || place.kind == .ae, let trust = place.parent {
+            parts.append("Run by \(store.trustName(trust).orgDisplayName)")
+        }
         if let u = userLocation {
             let miles = distanceMiles(u.latitude, u.longitude, place.lat, place.lon)
             parts.append(miles < 10 ? String(format: "%.1f miles away", miles) : String(format: "%.0f miles away", miles))

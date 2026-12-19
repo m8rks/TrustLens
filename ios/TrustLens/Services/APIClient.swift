@@ -98,6 +98,11 @@ enum PerformanceClient {
         try await HTTP.shared.get(PlacesFile.self, from: AppConfig.dataBaseURL.appending(path: "places.json")).places
     }
 
+    /// The directory page for a hospital or care home: services there, by whom, contacts and CQC rating.
+    static func location(_ code: String) async throws -> LocationDetail {
+        try await HTTP.shared.get(LocationDetail.self, from: AppConfig.dataBaseURL.appending(path: "locations/\(code).json"))
+    }
+
     /// Every trust's latest figure for each headline metric, keyed by Metric raw value.
     static func benchmarks() async throws -> [String: Benchmark] {
         try await HTTP.shared.get([String: Benchmark].self, from: AppConfig.dataBaseURL.appending(path: "benchmarks.json"))

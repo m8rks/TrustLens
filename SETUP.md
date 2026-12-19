@@ -21,6 +21,8 @@ If you already have the app running, this is all you need to do:
 4. Type `xcodegen` and press **Return**. You need to do this again because version 3 adds new files and a new settings file (Info.plist).
 5. Open **your home folder → TrustLens → ios → TrustLens.xcodeproj** (in Finder: **Go → Home → TrustLens**), check your Team under **Signing & Capabilities**, and press **▶ Run**.
 
+Version 4 updates the same way: pull, run xcodegen in ios/, open the project, set your Team, Run.
+
 Tips:
 - **In the Xcode Simulator**, "Use my location" needs a pretend location first. In the Simulator's menu bar choose **Features → Location → Apple** (or **Custom Location**), then tap "Use my location".
 - **On a real iPhone**, notifications about new figures only work if **Background App Refresh** is on: **Settings → General → Background App Refresh**.

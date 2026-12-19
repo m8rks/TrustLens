@@ -50,7 +50,6 @@ struct OrgDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 hero
-                ModePicker()
 
                 if !model.loaded {
                     HStack { Spacer(); ProgressView("Loading the latest figures\u{2026}"); Spacer() }.padding(.top, 30)
@@ -122,6 +121,32 @@ struct OrgDetailView: View {
         let code = model.summary.orgId
         let eng = model.england
         let show = { (c: OrgCategory) in showing == .all || showing == c }
+        if show(.about) {
+            if let cqc = perf.cqc {
+                CQCCard(rating: cqc, subject: perf.gp != nil ? "this practice" : "this trust")
+            }
+            if !perf.sites.isEmpty {
+                SectionHeading(title: mode == .simple ? "Hospitals it runs" : "Sites (host trust)",
+                               subtitle: mode == .simple ? "Tap one to see the services there" : "Services, providers on site and CQC location ratings",
+                               systemImage: "building.2.fill")
+                ForEach(perf.sites) { site in
+                    NavigationLink(value: LocationRef(code: site.code, name: site.name)) {
+                        Card(padding: 14) {
+                            HStack(spacing: 12) {
+                                PlacePin(kind: site.ae ? .ae : .hospital, selected: false)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(site.name.orgDisplayName).font(.headline).foregroundStyle(.primary)
+                                    Text(site.ae ? "Has an A&E" : "Hospital").font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
         if show(.urgent), !perf.ae.isEmpty {
             AESection(code: code, data: perf.ae, england: eng?.ae ?? [], benchmarks: store.benchmarks)
         }
@@ -164,10 +189,11 @@ struct OrgDetailView: View {
                     Text(d.addressLines.joined(separator: ", ")).font(.footnote).opacity(0.85)
                 }
                 HStack(spacing: 10) {
-                    if let phone = model.detail?.phone, let url = URL(string: "tel:\(phone.filter { !$0.isWhitespace })") {
+                    if let phone = model.detail?.phone ?? model.performance?.contact?.phone,
+                       let url = URL(string: "tel:\(phone.filter { !$0.isWhitespace })") {
                         heroButton("Call", "phone.fill", url)
                     }
-                    if let web = model.detail?.website {
+                    if let web = model.detail?.website ?? model.performance?.contact?.website.flatMap({ URL(string: $0) }) {
                         heroButton("Website", "safari.fill", web)
                     }
                     if let loc = model.location,
@@ -198,12 +224,13 @@ struct OrgDetailView: View {
 // MARK: - Categories ------------------------------------------------------------------------
 
 enum OrgCategory: String, CaseIterable, Identifiable {
-    case all, urgent, planned, cancer, patients, staff
+    case all, about, urgent, planned, cancer, patients, staff
     var id: String { rawValue }
 
     func title(_ mode: TermMode) -> String {
         switch (self, mode) {
         case (.all, _): "All"
+        case (.about, _): "About"
         case (.urgent, .simple): "A&E"
         case (.urgent, .expert): "Urgent & emergency"
         case (.planned, .simple): "Waiting lists"
@@ -218,6 +245,7 @@ enum OrgCategory: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .all: "square.grid.2x2"
+        case .about: "info.circle"
         case .urgent: "cross.case.fill"
         case .planned: "calendar.badge.clock"
         case .cancer: "stethoscope"
@@ -229,6 +257,7 @@ enum OrgCategory: String, CaseIterable, Identifiable {
     /// Only the categories this organisation has figures for.
     static func available(_ p: OrgPerformance) -> [OrgCategory] {
         var out: [OrgCategory] = [.all]
+        if p.cqc != nil || !p.sites.isEmpty { out.append(.about) }
         if !p.ae.isEmpty { out.append(.urgent) }
         if !p.rtt.isEmpty || !p.diag.isEmpty { out.append(.planned) }
         if !p.cancer.isEmpty { out.append(.cancer) }

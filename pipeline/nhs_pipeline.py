@@ -664,11 +664,14 @@ def trust_kind(code: str, name: str, cluster: str | None, has_sites: bool) -> st
 
 
 def build_places(sites: list[dict], orgs: dict[str, dict], gp_postcodes: dict[str, str],
-                 log=print) -> list[list]:
-    """Compact rows [code, name, kind, lat, lon, parent] for the app's map."""
-    places: list[list] = [[s["code"], s["name"], "hospital", s["lat"], s["lon"], s["trust"]] for s in sites]
+                 log=print, care_homes: Iterable[tuple[str, str, str]] = ()) -> list[list]:
+    """Compact rows [code, name, kind, lat, lon, parent] for the app's map.
+    Kinds: ae (hospital with an A&E), hospital, trust headquarters by type, gp, pharmacy, carehome."""
+    hospitals = [s for s in sites if not s.get("headquarters")]
+    places: list[list] = [[s["code"], s["name"], "ae" if s.get("ae") else "hospital", s["lat"], s["lon"], s["trust"]]
+                          for s in hospitals]
     seen = {p[0] for p in places}
-    with_sites = {s["trust"] for s in sites}
+    with_sites = {s["trust"] for s in hospitals}
     pending: list[tuple[str, str, str, str, str]] = []   # code, name, kind, postcode, parent
 
     try:
@@ -699,6 +702,9 @@ def build_places(sites: list[dict], orgs: dict[str, dict], gp_postcodes: dict[st
     for ph in pharmacies:
         if ph["code"].startswith("F"):                     # community pharmacy contractors
             pending.append((ph["code"], ph["name"], "pharmacy", ph["postcode"], ""))
+
+    for code, name, pc in care_homes:
+        pending.append((code, name.upper(), "carehome", pc, ""))
 
     where = geocode([p[3] for p in pending])
     for code, name, kind, pc, parent in pending:
@@ -819,42 +825,361 @@ def geocode(postcodes: list[str]) -> dict[str, tuple[float, float]]:
     return found
 
 
-def select_sites(trust: str, rows: list[dict], hq_postcode: str | None, trust_name: str) -> list[dict]:
-    """Hospital-like active sites of one trust, one per postcode (shortest name wins).
-    A trust with none falls back to its headquarters."""
-    best: dict[str, dict] = {}
-    for r in rows:
-        name = r.get("Name", "")
-        if r.get("Status") != "Active" or not HOSPITAL_NAME.search(name) or NOT_A_HOSPITAL.search(name):
-            continue
-        pc = r.get("PostCode")
-        if pc and (pc not in best or len(name) < len(best[pc]["name"])):
-            best[pc] = {"code": r["OrgId"], "name": name, "trust": trust, "postcode": pc}
-    if not best and hq_postcode:
-        return [{"code": trust, "name": trust_name, "trust": trust, "postcode": hq_postcode}]
-    return list(best.values())
+AE_NAME = re.compile(r"\bA ?& ?E\b|ACCIDENT (?:AND|&) EMERGENCY|EMERGENCY DEPARTMENT", re.I)
+# Department-style names (the plain hospital name is preferred over these).
+DEPT_NAME = re.compile(r"\bA ?& ?E\b|ACCIDENT|EMERGENCY|ADMISSION|ASSESSMENT|SURGICAL|MEDICAL|DAY CASE|DAY SURGERY|"
+                       r"THEATRE|MATERNITY|ENDOSCOPY|IMAGING|X-?RAY|SCANNER|\bMRI\b|\bCT\b|RADIOLOGY|DIABETES", re.I)
 
 
-def build_sites(orgs: dict[str, dict], log=print) -> list[dict]:
+def pc_key(pc: str | None) -> str:
+    return (pc or "").replace(" ", "").upper()
+
+
+def fetch_trust_sites(orgs: dict[str, dict], log=print) -> tuple[list[dict], dict[str, str]]:
+    """Every active ODS site record (RE6 'operated by') of each trust with NHS England data,
+    plus each trust's headquarters postcode."""
     wanted = sorted(c for c, o in orgs.items() if TRUST_CODE.match(c) and (o.get("ae") or o.get("rtt") or o.get("cancer")))
-    sites: list[dict] = []
+    records: list[dict] = []
+    hq: dict[str, str] = {}
     for code in wanted:
         try:
             rows = trust_sites(code)
             detail = json.loads(fetch(f"{ORD}/{code}"))["Organisation"]
-            hq = ((detail.get("GeoLoc") or {}).get("Location") or {}).get("PostCode")
+            hq[code] = ((detail.get("GeoLoc") or {}).get("Location") or {}).get("PostCode") or ""
         except Exception as exc:  # noqa: BLE001 - one bad trust shouldn't stop the rest
             log(f"Sites: {code} skipped ({exc})")
             continue
-        sites.extend(select_sites(code, rows, hq, orgs[code]["name"]))
+        for r in rows:
+            if r.get("Status") == "Active" and r.get("PostCode"):
+                records.append({"code": r["OrgId"], "name": r.get("Name", ""), "trust": code, "postcode": r["PostCode"]})
+    log(f"Sites: {len(records)} ODS site records for {len(hq)} trusts")
+    return records, hq
+
+
+def group_sites(records: list[dict], hq: dict[str, str], names: dict[str, str],
+                cqc_dir: dict | None = None, cqc_loc: dict | None = None,
+                ae_trusts: Iterable[str] = ()) -> list[dict]:
+    """One entry per hospital, under the trust that runs it.
+
+    Every trust that provides a service at a hospital registers its own ODS site there,
+    with the same name and postcode (e.g. four trusts at Blackpool Victoria). So site
+    records are grouped by postcode and the host is chosen by, in order of weight: the
+    trust whose headquarters is there, the trust whose site CQC lists as a 'Hospital',
+    a site code of <trust>01, and the number of its records at that postcode.
+    The other trusts become 'guests' that also provide services there."""
+    cqc_dir, cqc_loc, ae_trusts = cqc_dir or {}, cqc_loc or {}, set(ae_trusts)
+    by_pc: dict[str, list[dict]] = {}
+    for r in records:
+        by_pc.setdefault(pc_key(r["postcode"]), []).append(r)
+
+    def is_hosp(r):
+        return bool(HOSPITAL_NAME.search(r["name"])) and not NOT_A_HOSPITAL.search(r["name"])
+
+    def cqc_hospital(r):
+        return "Hospital" in (cqc_dir.get(r["code"]) or {}).get("serviceTypes", [])
+
+    out: list[dict] = []
+    hosts: set[str] = set()
+    for key in sorted(by_pc):
+        recs = by_pc[key]
+        if not any(is_hosp(r) or cqc_hospital(r) for r in recs):
+            continue
+        trusts = sorted({r["trust"] for r in recs})
+
+        def score(t: str) -> int:
+            mine = [r for r in recs if r["trust"] == t]
+            s = len(mine)
+            if pc_key(hq.get(t)) == key:
+                s += 100
+            if any(cqc_hospital(r) for r in mine):
+                s += 50
+            if any(r["code"] == t + "01" for r in mine):
+                s += 20
+            if any(is_hosp(r) for r in mine):
+                s += 10
+            return s
+
+        host = max(trusts, key=score)
+        mine = [r for r in recs if r["trust"] == host]
+        named = [r for r in mine if cqc_hospital(r)]
+        if named:
+            best = min(named, key=lambda r: r["code"])
+            name = cqc_dir[best["code"]]["name"].upper()
+        else:
+            pool = ([r for r in mine if is_hosp(r) and not DEPT_NAME.search(r["name"])]
+                    or [r for r in mine if is_hosp(r)] or mine)
+            best = min(pool, key=lambda r: (len(r["name"]), r["code"]))
+            name = best["name"]
+        ae = host in ae_trusts and (
+            any(AE_NAME.search(r["name"]) for r in mine)
+            or any("Urgent and emergency services" in (cqc_loc.get(r["code"]) or {}).get("services", {}) for r in mine))
+        guests = [t for t in trusts if t != host]
+        out.append({"code": best["code"], "name": name, "trust": host, "postcode": best["postcode"],
+                    "ae": ae, "guests": guests, "siteCodes": sorted(r["code"] for r in recs)})
+        hosts.add(host)
+    # A trust that runs no hospital (e.g. community or mental health) can still be found by its headquarters.
+    for t, pc in hq.items():
+        if t not in hosts and pc:
+            out.append({"code": t, "name": names.get(t, t), "trust": t, "postcode": pc, "ae": False,
+                        "guests": [], "siteCodes": [t], "headquarters": True})
+    return sorted(out, key=lambda s: s["code"])
+
+
+def build_sites(orgs: dict[str, dict], cqc: "CQC | None" = None, log=print) -> list[dict]:
+    records, hq = fetch_trust_sites(orgs, log)
+    ae_trusts = {c for c, o in orgs.items() if o.get("ae") and o["ae"][-1].get("type1Attendances", 0) > 0}
+    sites = group_sites(records, hq, {c: o["name"] for c, o in orgs.items()},
+                        cqc.directory if cqc else None, cqc.locations if cqc else None, ae_trusts)
     where = geocode([s["postcode"] for s in sites])
     out = []
     for s in sites:
         if s["postcode"] in where:
             s["lat"], s["lon"] = where[s["postcode"]]
             out.append(s)
-    log(f"Sites: {len(out)} hospital sites for {len(wanted)} trusts")
-    return sorted(out, key=lambda s: s["code"])
+    log(f"Sites: {len(out)} hospitals ({sum(s['ae'] for s in out)} with A&E) for {len(hq)} trusts")
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# CQC: care directory (contacts, service types) and latest ratings
+# --------------------------------------------------------------------------- #
+
+CQC_PAGE = "https://www.cqc.org.uk/about-us/transparency/using-cqc-data"
+_ODS_T = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+CQC_DOMAINS = ["Safe", "Effective", "Caring", "Responsive", "Well-led"]
+
+
+@dataclass
+class CQC:
+    directory: dict      # CQC location ID -> contact details and service types
+    locations: dict      # CQC location ID -> ratings
+    providers: dict      # CQC provider ID -> ratings
+    published: str | None = None
+
+
+def cqc_links(html: str) -> dict[str, str]:
+    found = {}
+    for _, href in links_on(html):
+        h = href.split("?")[0]
+        url = h if h.startswith("http") else "https://www.cqc.org.uk" + h
+        if re.search(r"CQC_directory\.csv$", h, re.I):
+            found.setdefault("directory", url)
+        elif re.search(r"Latest_ratings\.ods$", h, re.I):
+            found.setdefault("ratings", url)
+    return found
+
+
+def _phone(v: str | None) -> str | None:
+    digits = re.sub(r"\D", "", v or "")
+    if not digits:
+        return None
+    return digits if digits.startswith("0") else "0" + digits    # the CSV drops the leading zero
+
+
+def _website(v: str | None) -> str | None:
+    v = (v or "").strip()
+    if not v:
+        return None
+    return v if v.lower().startswith("http") else "https://" + v
+
+
+def parse_cqc_directory(text: str) -> dict[str, dict]:
+    """'CQC care directory' CSV (a few preamble lines, then the header row)."""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith("Name,")), 0)
+    out = {}
+    for r in csv.DictReader(io.StringIO("\n".join(lines[start:]))):
+        loc = (r.get("CQC Location ID (for office use only)") or "").strip()
+        if not loc:
+            continue
+        split = lambda v: [s.strip() for s in (v or "").split("|") if s.strip()]  # noqa: E731
+        out[loc] = {
+            "name": (r.get("Name") or "").strip(),
+            "address": (r.get("Address") or "").strip() or None,
+            "postcode": (r.get("Postcode") or "").strip(),
+            "phone": _phone(r.get("Phone number")),
+            "website": _website(r.get("Service's website (if available)")),
+            "serviceTypes": split(r.get("Service types")),
+            "specialisms": split(r.get("Specialisms/services")),
+            "provider": (r.get("Provider name") or "").strip(),
+            "providerId": (r.get("CQC Provider ID (for office use only)") or "").strip(),
+            "url": (r.get("Location URL") or "").strip() or None,
+        }
+    return out
+
+
+def ods_rows(data: bytes, sheets: set[str]) -> Iterable[tuple[str, list[str]]]:
+    """Rows of the named sheets of an OpenDocument spreadsheet, streamed (stdlib only)."""
+    import xml.etree.ElementTree as ET
+    with zipfile.ZipFile(io.BytesIO(data)) as zf, zf.open("content.xml") as fh:
+        table = None
+        for event, el in ET.iterparse(fh, events=("start", "end")):
+            if el.tag == _ODS_T + "table":
+                if event == "start":
+                    table = el.get(_ODS_T + "name")
+                else:
+                    table = None
+                    el.clear()
+            elif event == "end" and el.tag == _ODS_T + "table-row":
+                if table in sheets:
+                    cells: list[str] = []
+                    for c in el:
+                        if c.tag not in (_ODS_T + "table-cell", _ODS_T + "covered-table-cell"):
+                            continue
+                        rep = int(c.get(_ODS_T + "number-columns-repeated", "1"))
+                        v = " ".join(t.strip() for t in c.itertext() if t.strip())
+                        if v or rep <= 50:                     # skip the long run of empty cells at a row's end
+                            cells.extend([v] * rep)
+                    if any(cells):
+                        yield table, cells
+                el.clear()
+
+
+def _iso_date(v: str) -> str | None:
+    m = re.match(r"(\d{1,2})/(\d{1,2})/(\d{4})", v or "")
+    if m:
+        return f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", v or "")
+    return m.group(0) if m else None
+
+
+def parse_cqc_ratings(rows: Iterable[tuple[str, list[str]]]) -> tuple[dict, dict]:
+    """'Latest ratings' sheets (one row per service group x domain) -> locations, providers."""
+    headers: dict[str, list[str]] = {}
+    locations: dict[str, dict] = {}
+    providers: dict[str, dict] = {}
+    for sheet, cells in rows:
+        if sheet not in headers:
+            if cells and cells[0] in ("Location ID", "Provider ID"):
+                headers[sheet] = cells
+            continue
+        r = dict(zip(headers[sheet], cells))
+        is_loc = sheet == "Locations"
+        key = r.get("Location ID" if is_loc else "Provider ID", "").strip()
+        if not key:
+            continue
+        rec = (locations if is_loc else providers).setdefault(key, {
+            "odsCode": (r.get("Location ODS Code" if is_loc else "Provider ODS Code") or "").strip() or None,
+            "name": (r.get("Location Name" if is_loc else "Provider Name") or "").strip(),
+            "postcode": (r.get("Location Post Code" if is_loc else "Provider Post Code") or "").strip(),
+            "providerId": (r.get("Provider ID") or "").strip() if is_loc else None,
+            "url": (r.get("URL") or "").strip() or None,
+            "rating": None, "date": None, "domains": {}, "services": {},
+        })
+        group, domain = (r.get("Service / Population Group") or "").strip(), (r.get("Domain") or "").strip()
+        rating, date = (r.get("Latest Rating") or "").strip(), _iso_date(r.get("Publication Date") or "")
+        if not rating:
+            continue
+        if group == "Overall":
+            if domain == "Overall":
+                rec["rating"], rec["date"] = rating, date
+            elif domain in CQC_DOMAINS:
+                rec["domains"][domain] = rating
+        elif domain == "Overall":
+            rec["services"][group] = {"rating": rating, "date": date}
+    return locations, providers
+
+
+def load_cqc(log=print) -> CQC | None:
+    links = cqc_links(fetch(CQC_PAGE).decode("utf-8", "replace"))
+    log(f"CQC: links {sorted(links)}")
+    if "directory" not in links:
+        return None
+    directory = parse_cqc_directory(fetch(links["directory"]).decode("utf-8-sig", "replace"))
+    locations, providers = {}, {}
+    if "ratings" in links:
+        try:
+            locations, providers = parse_cqc_ratings(ods_rows(fetch(links["ratings"]), {"Locations", "Providers"}))
+        except Exception as exc:  # noqa: BLE001
+            log(f"CQC ratings: skipped ({exc})")
+    log(f"CQC: {len(directory)} directory locations, {len(locations)} rated locations, {len(providers)} rated providers")
+    m = re.search(r"(\d{1,2})_([A-Za-z]+)_(\d{4})", links["directory"])
+    published = month_from_text(f"{m.group(2)} {m.group(3)}") if m else None
+    return CQC(directory, locations, providers, published)
+
+
+def cqc_summary(rec: dict | None) -> dict | None:
+    """The rating block the app shows."""
+    if not rec or not rec.get("rating"):
+        return None
+    return {"rating": rec["rating"], "date": rec["date"], "url": rec.get("url"),
+            "domains": [{"domain": d, "rating": rec["domains"][d]} for d in CQC_DOMAINS if d in rec["domains"]],
+            "services": [{"service": s, **v} for s, v in sorted(rec["services"].items())]}
+
+
+CARE_HOME = re.compile(r"\b(Residential|Nursing) homes?\b", re.I)
+
+
+def location_files(sites: list[dict], cqc: CQC | None, names: dict[str, str]) -> dict[str, dict]:
+    """data/locations/<code>.json: a directory page for each hospital (and care home),
+    listing everyone CQC registers at that address and what they provide."""
+    directory = cqc.directory if cqc else {}
+    ratings = cqc.locations if cqc else {}
+    by_pc: dict[str, list[tuple[str, dict]]] = {}
+    for loc_id, d in directory.items():
+        by_pc.setdefault(pc_key(d["postcode"]), []).append((loc_id, d))
+    out: dict[str, dict] = {}
+    for s in sites:
+        if s.get("headquarters"):
+            continue
+        host = directory.get(s["code"]) or {}
+        here = []
+        listed_trusts = set()
+        for loc_id, d in sorted(by_pc.get(pc_key(s["postcode"]), []), key=lambda x: x[1]["name"]):
+            if loc_id == s["code"]:
+                continue
+            trust = d["providerId"] if TRUST_CODE.match(d["providerId"]) else None
+            if trust:
+                listed_trusts.add(trust)
+            here.append({"name": d["name"], "provider": d["provider"], "trust": trust, "cqcId": loc_id,
+                         "serviceTypes": d["serviceTypes"], "specialisms": d["specialisms"],
+                         "phone": d["phone"], "website": d["website"],
+                         "rating": (ratings.get(loc_id) or {}).get("rating")})
+        for t in s["guests"]:
+            if t not in listed_trusts:
+                here.append({"name": None, "provider": names.get(t, t), "trust": t, "cqcId": None,
+                             "serviceTypes": [], "specialisms": [], "phone": None, "website": None, "rating": None})
+        out[s["code"]] = {
+            "code": s["code"], "kind": "ae" if s["ae"] else "hospital", "name": s["name"],
+            "trust": s["trust"], "trustName": names.get(s["trust"], s["trust"]),
+            "postcode": s["postcode"], "address": host.get("address"),
+            "phone": host.get("phone"), "website": host.get("website"),
+            "serviceTypes": host.get("serviceTypes", []), "specialisms": host.get("specialisms", []),
+            "cqc": cqc_summary(ratings.get(s["code"])), "here": here,
+        }
+    for loc_id, d in directory.items():
+        if any(CARE_HOME.search(t) for t in d["serviceTypes"]):
+            out[loc_id] = {
+                "code": loc_id, "kind": "carehome", "name": d["name"], "trust": None, "trustName": d["provider"],
+                "postcode": d["postcode"], "address": d["address"], "phone": d["phone"], "website": d["website"],
+                "serviceTypes": d["serviceTypes"], "specialisms": d["specialisms"],
+                "cqc": cqc_summary(ratings.get(loc_id)), "here": [],
+            }
+    return out
+
+
+def attach_cqc(orgs: dict[str, dict], cqc: CQC) -> int:
+    """CQC ratings for NHS trusts (provider) and GP practices (location), matched on ODS code."""
+    n = 0
+    # NHS trusts' CQC Provider ID is their ODS code; the "Provider ODS Code" column is often blank.
+    by_ods_provider = {(p.get("odsCode") or pid): p for pid, p in cqc.providers.items()}
+    by_ods_location = {}
+    for loc_id, l in cqc.locations.items():
+        if l.get("odsCode"):
+            by_ods_location[l["odsCode"]] = (loc_id, l)
+    for code, o in orgs.items():
+        if TRUST_CODE.match(code) and code in by_ods_provider:
+            o["cqc"] = cqc_summary(by_ods_provider[code])
+        elif o.get("gp") and code in by_ods_location:
+            loc_id, l = by_ods_location[code]
+            o["cqc"] = cqc_summary(l)
+            d = cqc.directory.get(loc_id) or {}
+            if d.get("phone") or d.get("website"):
+                o["contact"] = {"phone": d.get("phone"), "website": d.get("website")}
+        else:
+            continue
+        n += o["cqc"] is not None
+    return n
 
 # --------------------------------------------------------------------------- #
 # Assembly
@@ -985,6 +1310,34 @@ def build(months: int, out_dir: Path, log=print) -> None:
     if not orgs:
         raise SystemExit("No NHS England data files were found, so nothing was written. "
                          "See the lines above for what each statistics page returned.")
+    # CQC ratings, contact details and the services at each address (optional).
+    cqc = None
+    try:
+        cqc = load_cqc(log)
+        if cqc:
+            log(f"CQC: ratings attached to {attach_cqc(orgs, cqc)} organisations")
+            if cqc.published:
+                sources["cqc"] = {"latest": cqc.published, "url": CQC_PAGE}
+    except Exception as exc:  # noqa: BLE001
+        log(f"CQC: skipped ({exc})")
+
+    # Hospitals, one per site under the trust that runs it. A failure keeps the previous file.
+    site_list: list[dict] = []
+    try:
+        site_list = build_sites(orgs, cqc, log)
+        if site_list:
+            (out_dir / "sites.json").write_text(json.dumps(site_list, separators=(",", ":")))
+    except Exception as exc:  # noqa: BLE001
+        log(f"Sites: skipped ({exc})")
+    if not site_list and (out_dir / "sites.json").exists():
+        site_list = json.loads((out_dir / "sites.json").read_text())
+    for st in site_list:
+        if not st.get("headquarters") and st["trust"] in orgs:
+            orgs[st["trust"]].setdefault("sites", []).append(
+                {"code": st["code"], "name": st["name"], "ae": bool(st.get("ae"))})
+    names = {c: o["name"] for c, o in orgs.items()}
+    locations = location_files(site_list, cqc, names) if site_list else {}
+
     org_dir = out_dir / "orgs"
     org_dir.mkdir(parents=True, exist_ok=True)
     index = []
@@ -997,26 +1350,26 @@ def build(months: int, out_dir: Path, log=print) -> None:
                       "has": [k for k in ("ae", "cancer", "rtt", "diag", "workforce", "gp") if o.get(k)]})
     index.sort(key=lambda x: x["name"])
 
-    # Hospital locations change rarely; a failure here keeps the previous file.
-    site_list: list[dict] = []
-    try:
-        site_list = build_sites(orgs, log)
-        if site_list:
-            (out_dir / "sites.json").write_text(json.dumps(site_list, separators=(",", ":")))
-    except Exception as exc:  # noqa: BLE001
-        log(f"Sites: skipped ({exc})")
-    if not site_list and (out_dir / "sites.json").exists():
-        site_list = json.loads((out_dir / "sites.json").read_text())
-
     # Everything for the map, in one compact file.
     try:
-        places = build_places(site_list, orgs, gp_postcodes, log)
+        care_homes = [(c, l["name"], l["postcode"]) for c, l in locations.items() if l["kind"] == "carehome"]
+        places = build_places(site_list, orgs, gp_postcodes, log, care_homes)
         if places:
             (out_dir / "places.json").write_text(json.dumps(
                 {"columns": ["code", "name", "kind", "lat", "lon", "parent"], "places": places},
                 separators=(",", ":")))
     except Exception as exc:  # noqa: BLE001
         log(f"Places: skipped ({exc})")
+
+    if locations:
+        loc_dir = out_dir / "locations"
+        loc_dir.mkdir(parents=True, exist_ok=True)
+        for old in loc_dir.glob("*.json"):
+            if old.stem not in locations:
+                old.unlink()
+        for code, loc in locations.items():
+            (loc_dir / f"{code}.json").write_text(json.dumps(loc, separators=(",", ":"), sort_keys=True))
+        log(f"Locations: {len(locations)} directory pages")
 
     # Keep the old timestamp when nothing changed, so scheduled runs don't commit noise.
     digest = hashlib.sha256("".join(blobs[c] for c in sorted(blobs)).encode()).hexdigest()[:16]

@@ -1,4 +1,6 @@
-# TrustLens: step-by-step setup
+# Care Compass: step-by-step setup
+
+> The app is called **Care Compass** (renamed from TrustLens in December 2026). The project folder, Xcode project, GitHub repository and data address keep the name TrustLens, so nothing needs moving.
 
 This guide takes you from the zip file to the app running on your iPhone. It assumes you haven't used GitHub, Xcode or Terminal before. Allow about an hour, most of it waiting for downloads.
 

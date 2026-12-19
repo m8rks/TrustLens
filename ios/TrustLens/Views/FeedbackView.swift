@@ -15,10 +15,10 @@ struct FeedbackView: View {
     }
 
     private var email: String { AppConfig.feedbackEmail }
-    private var subject: String { "TrustLens: \(kind.rawValue)" }
+    private var subject: String { "Care Compass: \(kind.rawValue)" }
     private var body_: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        return message + "\n\n---\nTrustLens \(v), iOS \(UIDevice.current.systemVersion)"
+        return message + "\n\n---\nCare Compass \(v), iOS \(UIDevice.current.systemVersion)"
     }
 
     var body: some View {
@@ -65,7 +65,7 @@ struct FeedbackView: View {
     private var placeholder: String {
         switch kind {
         case .feedback: "What do you like, or what could be better?"
-        case .feature: "What would you like TrustLens to do?"
+        case .feature: "What would you like Care Compass to do?"
         case .data: "Which organisation and figure looks wrong?"
         case .bug: "What happened, and what did you expect?"
         }

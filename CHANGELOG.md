@@ -1,4 +1,8 @@
-# TrustLens changes
+# Care Compass changes
+
+## Name change (19 December 2026)
+
+- The app is now called Care Compass on the home screen and inside the app. Folder, project, repository and bundle ID are unchanged.
 
 ## Version 4 (December 2026)
 

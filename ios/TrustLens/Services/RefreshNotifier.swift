@@ -70,7 +70,7 @@ enum RefreshNotifier {
     static func post(_ items: [(key: String, month: String)]) async {
         let parts = items.map { "\(collectionNames[$0.key] ?? $0.key) for \(MonthFormat.label($0.month))" }
         let content = UNMutableNotificationContent()
-        content.title = "New NHS figures in TrustLens"
+        content.title = "New NHS figures in Care Compass"
         content.body = "Now showing " + ListFormatter.localizedString(byJoining: parts) + "."
         content.sound = .default
         let request = UNNotificationRequest(identifier: "new-data-\(items.map(\.month).joined())", content: content, trigger: nil)
@@ -80,7 +80,7 @@ enum RefreshNotifier {
     /// Lets people see what a notification looks like (shows after 5 seconds, so they can leave the app).
     static func sendTest() async {
         let content = UNMutableNotificationContent()
-        content.title = "New NHS figures in TrustLens"
+        content.title = "New NHS figures in Care Compass"
         content.body = "This is a test. You\u{2019}ll get a message like this when new figures are published."
         content.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false)

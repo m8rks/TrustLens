@@ -63,7 +63,7 @@ struct OrgDetailView: View {
                     Card {
                         Label(model.performanceError.map { "Figures couldn\u{2019}t be loaded: \($0)" }
                               ?? (mode == .simple
-                                  ? "There are no published NHS figures for this organisation in TrustLens yet. Pharmacies and some smaller providers aren\u{2019}t covered."
+                                  ? "There are no published NHS figures for this organisation in Care Compass yet. Pharmacies and some smaller providers aren\u{2019}t covered."
                                   : "Not present in the A&E, RTT, Cancer, DM01, HCHS workforce or GP workforce returns."),
                               systemImage: "info.circle")
                             .foregroundStyle(.secondary)

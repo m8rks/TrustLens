@@ -51,7 +51,7 @@ struct SettingsView: View {
             } header: {
                 Text("Notifications")
             } footer: {
-                Text("NHS England and NHS Digital publish new figures each month, and TrustLens updates soon after. iOS checks in the background a few times a day, so a notification can arrive some hours after an update. Background App Refresh must be on for TrustLens in iOS Settings.")
+                Text("NHS England and NHS Digital publish new figures each month, and Care Compass updates soon after. iOS checks in the background a few times a day, so a notification can arrive some hours after an update. Background App Refresh must be on for Care Compass in iOS Settings.")
             }
 
             Section {
@@ -83,7 +83,7 @@ struct SettingsView: View {
             }
 
             Section("About") {
-                Text("TrustLens is an independent app. It is not made or endorsed by the NHS. It shows official statistics from NHS England, NHS Digital (workforce and GP practice data), the NHS Organisation Data Service, the Office for Health Improvement and Disparities (Fingertips) and postcodes.io (Office for National Statistics data).")
+                Text("Care Compass is an independent app. It is not made or endorsed by the NHS. It shows official statistics from NHS England, NHS Digital (workforce and GP practice data), the NHS Organisation Data Service, the Office for Health Improvement and Disparities (Fingertips) and postcodes.io (Office for National Statistics data).")
                 Text("Contains public sector information licensed under the Open Government Licence v3.0.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -96,7 +96,7 @@ struct SettingsView: View {
         if on {
             guard await RefreshNotifier.requestPermission() else {
                 notify = false
-                notifyNote = "Notifications are turned off for TrustLens. Turn them on in iOS Settings > Notifications > TrustLens, then try again."
+                notifyNote = "Notifications are turned off for Care Compass. Turn them on in iOS Settings > Notifications > Care Compass, then try again."
                 return
             }
             notify = true

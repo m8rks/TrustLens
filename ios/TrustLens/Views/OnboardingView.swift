@@ -12,7 +12,7 @@ struct OnboardingView: View {
                     Image(systemName: "cross.case.circle.fill")
                         .font(.system(size: 54))
                         .foregroundStyle(Theme.blue)
-                    Text("Welcome to TrustLens").font(.largeTitle.bold())
+                    Text("Welcome to Care Compass").font(.largeTitle.bold())
                     Text("Understand the health and care services near you.")
                         .font(.title3).foregroundStyle(.secondary)
                 }
@@ -38,7 +38,7 @@ struct OnboardingView: View {
                         .background(Theme.heroGradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .foregroundStyle(.white)
                 }
-                Text("TrustLens is independent and isn\u{2019}t made by the NHS. In an emergency call 999.")
+                Text("Care Compass is independent and isn\u{2019}t made by the NHS. In an emergency call 999.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(24)

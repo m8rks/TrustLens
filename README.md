@@ -1,4 +1,6 @@
-# TrustLens
+# Care Compass
+
+> The app is called **Care Compass** (renamed from TrustLens in December 2026). The project folder, Xcode project, GitHub repository and data address keep the name TrustLens, so nothing needs moving.
 
 An iPhone app that shows how an NHS organisation is performing, and the health of the area around it.
 

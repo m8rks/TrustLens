@@ -4,7 +4,7 @@ enum LocationError: LocalizedError {
     case denied, unavailable
     var errorDescription: String? {
         switch self {
-        case .denied: "Location access is off. You can turn it on in Settings > Privacy & Security > Location Services > TrustLens, or type a postcode instead."
+        case .denied: "Location access is off. You can turn it on in Settings > Privacy & Security > Location Services > Care Compass, or type a postcode instead."
         case .unavailable: "Your location couldn\u{2019}t be found. Try again outdoors or with Wi-Fi on, or type a postcode instead. (In the Xcode Simulator, choose Features > Location > Apple, or a custom location, first.)"
         }
     }

@@ -23,8 +23,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.trustlens
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: TrustLens
+        INFOPLIST_KEY_CFBundleDisplayName: "Care Compass"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
-        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "TrustLens uses your approximate location to find the nearest hospitals and show local health statistics. It is not stored or shared."
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Care Compass uses your approximate location to find the nearest hospitals and show local health statistics. It is not stored or shared."
         TARGETED_DEVICE_FAMILY: "1,2"

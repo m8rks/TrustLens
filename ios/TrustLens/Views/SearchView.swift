@@ -78,7 +78,7 @@ struct SearchView: View {
             .padding()
         }
         .background(Theme.page.ignoresSafeArea())
-        .navigationTitle("TrustLens")
+        .navigationTitle("Care Compass")
         .scrollDismissesKeyboard(.interactively)
         .navigationDestination(for: OrgSummary.self) { OrgDetailView(summary: $0) }
         .navigationDestination(for: LocationRef.self) { LocationView(ref: $0) }

@@ -16,10 +16,10 @@ There are four parts:
 If you already have the app running, this is all you need to do:
 
 1. Quit Xcode.
-2. Open **Terminal**, type `cd ~/Documents/TrustLens-repo/ios` and press **Return**.
+2. Open **Terminal**, type `cd ~/TrustLens/ios` and press **Return**.
 3. Type `git pull` and press **Return** to get the latest files.
 4. Type `xcodegen` and press **Return**. You need to do this again because version 3 adds new files and a new settings file (Info.plist).
-5. Open **Documents → TrustLens-repo → ios → TrustLens.xcodeproj**, check your Team under **Signing & Capabilities**, and press **▶ Run**.
+5. Open **your home folder → TrustLens → ios → TrustLens.xcodeproj** (in Finder: **Go → Home → TrustLens**), check your Team under **Signing & Capabilities**, and press **▶ Run**.
 
 Tips:
 - **In the Xcode Simulator**, "Use my location" needs a pretend location first. In the Simulator's menu bar choose **Features → Location → Apple** (or **Custom Location**), then tap "Use my location".
@@ -216,7 +216,7 @@ repo in `~/Library/Application Support/TrustLens/repo`, because macOS does not l
 read the Documents folder.
 
 - Log: `~/Library/Logs/TrustLens-data.log`
-- Run it by hand: `~/Documents/TrustLens-repo/scripts/refresh-data.sh` (works from either copy)
+- Run it by hand: `~/TrustLens/scripts/refresh-data.sh` (works from either copy)
 
 ## Updating to a new version
 
